@@ -26,3 +26,7 @@ main {
 h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 1rem; }
 
 a { color: inherit; }
+
+h2 { font-size: 1rem; font-weight: 600; margin: 2rem 0 0.5rem; }
+
+ul { padding-left: 1.25rem; }

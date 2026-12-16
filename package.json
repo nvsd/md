@@ -4,11 +4,13 @@
   "type": "module",
   "scripts": {
     "dev": "cf dev",
-    "deploy": "cf deploy"
+    "deploy": "cf deploy",
+    "check": "node scripts/check-notes.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2",
     "cf": "^1.1.0",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "yaml": "^2.9.1"
   }
 }
