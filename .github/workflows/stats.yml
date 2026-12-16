@@ -3,7 +3,9 @@ name: Commit stats
 # Recounts lifetime commits every Monday and redeploys the site.
 # Needs a STATS_TOKEN secret: a classic token with the repo and read:org
 # scopes (authorized for single sign-on where an organization asks for it).
-# The script prints only totals, so these public logs never show a project name.
+# The script prints only totals, so these public logs never show a project name
+# or a title. Private pull request titles go to the private worklog repository
+# for review, never to this one.
 on:
   schedule:
     - cron: "17 13 * * 1"
@@ -27,15 +29,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Count commits
+      - uses: oven-sh/setup-bun@v2
+      - name: Count commits and pull requests
         env:
           GITHUB_TOKEN: ${{ secrets.STATS_TOKEN }}
         run: |
           if [ -z "$GITHUB_TOKEN" ]; then echo "Add the STATS_TOKEN secret first."; exit 1; fi
-          node scripts/commit-stats.mjs
+          bun scripts/commit-stats.mjs
       - name: Commit the new numbers
         id: commit
         run: |
