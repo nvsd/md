@@ -58,7 +58,12 @@ function metaLine(meta: Meta): string {
   const labels = Array.isArray(meta.labels) ? meta.labels.filter((l) => typeof l === "string") : [];
   if (!parts.length && !labels.length) return "";
   return `<div class="meta">${parts.length ? `<p>${parts.join(" · ")}</p>` : ""}${
-    labels.length ? `<p>${labels.map((l) => `<span class="chip">${esc(l)}</span>`).join(" ")}</p>` : ""}</div>`;
+    labels.length ? `<p>${labels.map((l) => `<a class="chip" href="${esc(labelHref(l))}">${esc(l)}</a>`).join(" ")}</p>` : ""}</div>`;
+}
+
+// A domain label is its folder. Every other label has a page under /labels/, built by `bun run index`.
+function labelHref(label: string): string {
+  return label.startsWith("domain/") ? `/${label.slice(7)}/` : `/labels/${label}/`;
 }
 
 function isSelf(url: string): boolean {
