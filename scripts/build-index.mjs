@@ -2,7 +2,8 @@
 //   - public/<folder>/index.html for every folder, listing everything in it
 //   - the file tree on the homepage, 5 newest per folder, between the
 //     <!-- folders --> markers in public/index.html
-//   - public/files.json, the same listing for agents
+//   - public/files.json, the same listing for agents, with each file's
+//     backlinks: the other files that link to it
 //   - public/js/site.<hash>.js from client/site.ts: ui-sdk's tree and the
 //     WebMCP tools, linked from every page this script writes
 // Folders are each domain from the taxonomy that has notes, then agents/ and
@@ -103,10 +104,29 @@ writeFileSync(indexPath, index
 	.replace(/<!-- folders -->[\s\S]*?<!-- \/folders -->/, tree)
 	.replace(/<!-- script -->[\s\S]*?<!-- \/script -->/, `<!-- script -->${SCRIPT}<!-- /script -->`));
 
+// Backlinks: for each file, the other files whose text links to it. Links can be
+// absolute (/agents/voice.md, https://zack.md/agents/voice.md) or relative.
+const all = folders.flatMap((f) => f.items);
+const byPath = new Map(all.map((it) => [it.path, it]));
+for (const it of all) it.backlinks = [];
+for (const from of all) {
+	const text = readFileSync(join(pub, from.path), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "");
+	const targets = new Set();
+	for (const [, href] of text.matchAll(/\]\(\s*<?([^)\s>]+)/g)) {
+		let url;
+		try { url = new URL(href, `https://zack.md/${from.path}`); } catch { continue; }
+		if (url.hostname !== "zack.md") continue;
+		const to = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+		if (to !== from.path && byPath.has(to)) targets.add(to);
+	}
+	for (const to of targets) byPath.get(to).backlinks.push({ title: from.title, path: from.path });
+}
+for (const it of all) it.backlinks.sort((a, b) => a.title.localeCompare(b.title));
+
 // The same listing for agents.
 writeFileSync(join(pub, "files.json"), JSON.stringify(folders.map((f) => ({
 	name: f.name, about: f.about,
-	files: f.items.map(({ title, path, date, labels }) => ({ title, path, date, labels })),
+	files: f.items.map(({ title, path, date, labels, backlinks }) => ({ title, path, date, labels, backlinks })),
 })), null, 2) + "\n");
 
 // One page per folder, listing everything in it.

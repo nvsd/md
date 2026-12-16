@@ -8,6 +8,8 @@ canonical: https://zack.md/agents/principles.md
 
 # Principles
 
+How to build with people and AI agents. Shared terms are in the [glossary](/agents/glossary.md), and the [voice](/agents/voice.md) covers how to write.
+
 **Ambition by default.** Start with the best experience you can imagine. Ask what someone could do if the hardest part disappeared. Ship the smallest complete experience that tests that idea. Then raise the ambition again.
 
 ## Earn the right to keep building
