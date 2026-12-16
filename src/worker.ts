@@ -227,8 +227,11 @@ ${timeline}`);
 // ---------- markdown ----------
 
 async function markdownPage(req: Request, url: URL, env: Env): Promise<Response> {
-  const res = await env.ASSETS.fetch(req);
-  if (!res.ok || !wantsHtml(req, url)) {
+  const rendered = wantsHtml(req, url);
+  // For HTML, fetch the file without the browser's If-None-Match / If-Modified-Since:
+  // those validate the raw file, and a 304 would keep a cached plain-text copy on screen.
+  const res = await env.ASSETS.fetch(rendered ? new Request(url.origin + url.pathname) : req);
+  if (!res.ok || !rendered) {
     const out = new Response(res.body, res);
     if (res.ok) {
       // Plain text so browsers show ?raw inline instead of downloading it.
@@ -242,7 +245,7 @@ async function markdownPage(req: Request, url: URL, env: Env): Promise<Response>
   const body = `<article class="prose">${page.html}</article>
 <p class="muted raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
   return new Response(req.method === "HEAD" ? null : document(page.title, body, { description: page.description, crumb: crumb(url.pathname) }), {
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300", vary: "Accept" },
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", vary: "Accept", "x-rendered": "markdown" },
   });
 }
 
