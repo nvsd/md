@@ -156,3 +156,8 @@ details summary { cursor: pointer; margin-top: 2rem; font-size: 0.9rem; }
   .avatar { width: 72px; height: 72px; }
   .intro { gap: 1rem; }
 }
+
+/* Each project's brand color and neutrals, as squares as tall as its capital letters. */
+.building a { margin-left: 0.2rem; white-space: nowrap; }
+.swatches { display: inline-flex; gap: 2px; margin-right: 0.35em; }
+.swatches i { display: inline-block; width: 0.72em; height: 0.72em; width: 1cap; height: 1cap; border-radius: 2px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 14%, transparent); }
