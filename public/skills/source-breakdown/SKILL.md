@@ -5,12 +5,13 @@ license: MIT
 metadata:
   version: "1.0.0"
   homepage: https://zack.md/skills/source-breakdown/SKILL.md
-  taxonomy: https://zack.md/taxonomy.md
+  taxonomy: https://zack.md/agents/taxonomy.md
+  date: "2026-12-16"
 ---
 
 # Source breakdown
 
-Produce one markdown note in the `nvsd/md` repository (the site at https://zack.md) that turns a source into an ordered process a reader can follow. The repository serves `public/` as static files, so a note at `public/notes/<slug>.md` is live at `https://zack.md/notes/<slug>.md` after deploy.
+Produce one markdown note in the `nvsd/md` repository (the site at https://zack.md) that turns a source into an ordered process a reader can follow. The repository serves `public/` as static files, and every note lives in the folder named for its `domain` label, so a note at `public/<domain>/<slug>.md` is live at `https://zack.md/<domain>/<slug>.md` after deploy.
 
 ## 1. Read the whole source
 
@@ -66,13 +67,13 @@ taxonomy_version: <current version from taxonomy.md>
 humanizer: blader/humanizer <version used>
 language: en
 status: published           # or draft
-canonical: https://zack.md/notes/<slug>.md
+canonical: https://zack.md/<domain>/<slug>.md
 ---
 ```
 
 ## 4. Labels
 
-Read `public/taxonomy.md` (live at https://zack.md/taxonomy.md) before labeling. Use only values listed there, in the facet order and counts it sets. If nothing fits, don't invent a label: pick the closest value and tell the user which value you would propose adding. Add one only if they agree, then raise `taxonomy_version` and add a changelog line.
+Read `public/agents/taxonomy.md` (live at https://zack.md/agents/taxonomy.md) before labeling. Use only values listed there, in the facet order and counts it sets. If nothing fits, don't invent a label: pick the closest value and tell the user which value you would propose adding. Add one only if they agree, then raise `taxonomy_version` and add a changelog line.
 
 ## 5. Humanizer pass
 
@@ -89,9 +90,9 @@ Then compare against the draft: every number, quote, caveat and attribution must
 
 ## 6. Publish
 
-1. Save to `public/notes/<slug>.md`.
+1. Save to `public/<domain>/<slug>.md`, where `<domain>` is the note's `domain` label value.
 2. Run `bun install` once, then `bun run check`. Fix every error it reports.
-3. Add a link to the note in the notes list in `public/index.html`, newest first.
+3. Run `bun run index`. It rebuilds the folder pages and the homepage lists from the files, so never edit those lists by hand.
 4. Commit and push on the working branch, and open a pull request.
 5. Deploy with `bun run deploy` (needs Cloudflare credentials). If deploy can't run, say so and give the URL the note will have once deployed.
 6. Reply with the live URL, the labels chosen, and any pages that couldn't be read.

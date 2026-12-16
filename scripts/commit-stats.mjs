@@ -290,7 +290,7 @@ writeFileSync(join(OUT, "stats.json"), JSON.stringify(stats, null, 2) + "\n");
 const indexPath = join(OUT, "index.html");
 try {
 	const index = readFileSync(indexPath, "utf8");
-	const line = `<p class="meta">${n(commits)} commits · <a href="/prs">${n(prTotals.merged)} pull requests merged</a> · ${n(additions)} lines added · ${n(deletions)} removed</p>`;
+	const line = `<p class="meta">${n(commits)} commits · <a href="/prs/">${n(prTotals.merged)} pull requests merged</a> · <span class="diff"><span class="add" title="lines added">+${n(additions)}</span> <span class="del" title="lines removed">−${n(deletions)}</span></span></p>`;
 	writeFileSync(indexPath, index.replace(/<!-- stats -->[\s\S]*?<!-- \/stats -->/, `<!-- stats -->${line}<!-- /stats -->`));
 } catch {}
 console.log(`Counted ${n(commits)} commits in ${n(projects)} projects (+${n(additions)} / -${n(deletions)}). Skipped ${skippedForks} forks, ${unreadable} unreadable, ${commitsOnly} without line counts.`);

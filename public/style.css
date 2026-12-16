@@ -116,6 +116,43 @@ details summary { cursor: pointer; margin-top: 2rem; font-size: 0.9rem; }
 .intro { display: flex; align-items: center; gap: 1.25rem; margin: 0 0 2rem; }
 .intro h1 { margin: 0 0 0.25rem; }
 .avatar { display: block; width: 96px; height: 96px; border-radius: 50%; object-fit: cover; background: var(--tint); }
-.meta { margin: 0; font-size: 0.9rem; opacity: 0.7; }
+.meta { margin: 0; font-size: 0.9rem; color: color-mix(in srgb, var(--fg) 72%, var(--bg)); }
 .meta a { text-decoration: none; }
 .meta a:hover { text-decoration: underline; }
+
+/* Folder views: plain lists, no boxes. */
+.mono, .path, .folder-name, .crumb { font-family: var(--mono); }
+.tree .root { margin: 0 0 0.5rem; font-size: 0.8rem; opacity: 0.6; }
+.folder { margin: 0 0 1.25rem; }
+.folder-head { display: flex; align-items: center; gap: 0.5rem; }
+.folder-name { font-size: 0.95rem; font-weight: 600; text-decoration: none; }
+.folder-head .count { margin-left: auto; font-size: 0.8rem; opacity: 0.6; }
+.about { margin: 0 0 0.25rem 1.6rem; font-size: 0.85rem; opacity: 0.65; }
+.rows { list-style: none; margin: 0; padding: 0 0 0 1.6rem; }
+.row { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.45rem 0; }
+.row .body { flex: 1; min-width: 0; }
+.row .file { margin-top: 0.35rem; opacity: 0.5; flex: none; }
+.row time { font-size: 0.8rem; opacity: 0.6; white-space: nowrap; line-height: 1.9; }
+.path { font-size: 0.75rem; opacity: 0.6; overflow-wrap: anywhere; line-height: 1.5; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
+.more { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 44px; margin-left: 1.6rem; font-size: 0.85rem; opacity: 0.75; text-decoration: none; }
+.more:hover { opacity: 1; text-decoration: underline; }
+.icon { flex: none; }
+.crumb { font-size: 0.8rem; opacity: 0.7; margin: 0 0 1.25rem; }
+.folder-title { display: flex; align-items: center; gap: 0.6rem; font-family: var(--mono); margin: 0 0 0.25rem; }
+.folder-title .icon { width: 24px; height: 24px; }
+.lede { margin: 0 0 1.5rem; opacity: 0.75; font-size: 0.95rem; }
+.lede + .folder .rows { padding-left: 0; }
+
+/* Lines added and removed, colored like a diff. Both shades pass 4.5:1 on their background. */
+.diff { font-family: var(--mono); font-size: 0.85em; white-space: nowrap; }
+.add { color: #1a7f37; }
+.del { color: #cf222e; }
+@media (prefers-color-scheme: dark) {
+  .add { color: #3fb950; }
+  .del { color: #f85149; }
+}
+@media (max-width: 480px) {
+  .avatar { width: 72px; height: 72px; }
+  .intro { gap: 1rem; }
+}

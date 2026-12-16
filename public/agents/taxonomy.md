@@ -4,12 +4,12 @@ description: The closed set of labels every note on zack.md must use, and the ru
 taxonomy_version: 1
 date: 2026-12-16
 updated: 2026-12-16
-canonical: https://zack.md/taxonomy.md
+canonical: https://zack.md/agents/taxonomy.md
 ---
 
 # Taxonomy for zack.md notes
 
-Every note under `/notes/` carries a `labels` list in its front matter. A label is written `facet/value`, all lowercase, with hyphens between words. Only the values listed here are allowed. To add a value, add it to this file first, raise `taxonomy_version` by one, and then use it.
+Every note carries a `labels` list in its front matter. A label is written `facet/value`, all lowercase, with hyphens between words. Only the values listed here are allowed. A note lives in the folder named for its `domain`, so a `domain/startups` note is at `/startups/<slug>.md`. To add a value, add it to this file first, raise `taxonomy_version` by one, and then use it.
 
 ## Rules
 

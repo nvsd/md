@@ -32,6 +32,14 @@ const APPROVED_KEY = "approved"; // one JSON array of approved cards, newest fir
 const PRS_KEY = "prs"; // one JSON array of approved private pull request titles, newest first
 const PR_PAGE = 50; // private titles shown for review at once
 
+// Files that moved into folders keep working at their old addresses.
+const MOVED: Record<string, string> = {
+  "/notes/deep-not-wide.md": "/product/deep-not-wide.md",
+  "/notes/posthog-first-1000-users.md": "/startups/posthog-first-1000-users.md",
+  "/voice.md": "/agents/voice.md",
+  "/taxonomy.md": "/agents/taxonomy.md",
+};
+
 type PrTitle = { id: string; title: string; merged: string };
 type PublicPr = { title: string; project: string; merged: string };
 
@@ -42,6 +50,8 @@ export default {
     try {
       if (path === "/work") return html(await workPage(env));
       if (path === "/prs") return html(await prsPage(req, env));
+      if (path === "/" || path === "/index.html") return homePage(req, url, env);
+      if (MOVED[path]) return new Response(null, { status: 301, headers: { location: MOVED[path] + url.search } });
       if (path === "/review" || path.startsWith("/review/")) {
         if (!(await accessVerified(req, env))) return new Response("Forbidden", { status: 403 });
         if (req.method === "POST") return decide(path, req, env);
@@ -317,12 +327,36 @@ async function workPage(env: Env): Promise<string> {
 ${timeline}`);
 }
 
-async function prsPage(req: Request, env: Env): Promise<string> {
+// Public titles from stats.json plus approved private ones, newest first.
+async function allPrs(req: Request, env: Env): Promise<PublicPr[]> {
   const stats = await env.ASSETS.fetch(new Request(new URL("/stats.json", req.url)));
   const pub: PublicPr[] = stats.ok ? (((await stats.json()) as { pullRequests?: { recent?: PublicPr[] } }).pullRequests?.recent ?? []) : [];
   const priv = await approvedPrs(env);
-  const all = [...pub.map((p) => ({ ...p })), ...priv.map((p) => ({ title: p.title, project: "Private project", merged: p.merged }))]
+  return [...pub, ...priv.map((p) => ({ title: p.title, project: "Private project", merged: p.merged }))]
     .sort((a, b) => b.merged.localeCompare(a.merged));
+}
+
+// The homepage is a static file; only its pull request folder is filled in here.
+async function homePage(req: Request, url: URL, env: Env): Promise<Response> {
+  const res = await env.ASSETS.fetch(new Request(url.origin + "/index.html", { headers: req.headers }));
+  if (!res.ok) return res;
+  const prs = (await allPrs(req, env)).slice(0, 5);
+  const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const block = prs.length ? `<section class="folder">
+        <div class="folder-head">${FOLDER_SVG}<a class="folder-name" href="/prs/">prs/</a><span class="count">merged pull requests</span></div>
+        <p class="about">Merged pull requests, newest first.</p>
+        <ul class="rows">${prs.map((p) => `<li class="row">${FILE_SVG}<div class="body">${esc(p.title)}<div class="path">${esc(p.project)}</div></div><time datetime="${esc(p.merged)}">${day(p.merged)}</time></li>`).join("")}</ul>
+        <a class="more" href="/prs/">show more <span aria-hidden="true">→</span></a>
+      </section>` : "";
+  const body = (await res.text()).replace(/<!-- prs -->[\s\S]*?<!-- \/prs -->/, `<!-- prs -->${block}<!-- /prs -->`);
+  return new Response(req.method === "HEAD" ? null : body, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
+}
+
+const FOLDER_SVG = `<svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`;
+const FILE_SVG = `<svg class="icon file" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>`;
+
+async function prsPage(req: Request, env: Env): Promise<string> {
+  const all = await allPrs(req, env);
   if (!all.length) return layout("Pull requests", `<p class="muted">Nothing here yet.</p>`);
 
   const byMonth = new Map<string, typeof all>();

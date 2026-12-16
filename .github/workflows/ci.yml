@@ -23,6 +23,10 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Notes match the taxonomy
         run: npm run check
+      - name: Folder pages are up to date
+        run: |
+          bun run index
+          git diff --exit-code -- public || { echo "Run bun run index and commit the result."; exit 1; }
       - name: Worker builds
         run: npx cf build
 

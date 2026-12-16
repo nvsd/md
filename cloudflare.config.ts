@@ -9,7 +9,7 @@ export default defineConfig({
 			"zack.md",
 		],
 		assets: {
-			runWorkerFirst: ["/review", "/review/*", "/work", "/prs", "/*.md", "/*/*.md", "/*/*/*.md"],
+			runWorkerFirst: ["/", "/index.html", "/review", "/review/*", "/work", "/prs", "/prs/", "/*.md", "/*/*.md", "/*/*/*.md"],
 		},
 		env: {
 			ASSETS: bindings.assets(),

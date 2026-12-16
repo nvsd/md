@@ -46,7 +46,7 @@ taxonomy_version: 1
 humanizer: blader/humanizer 5.0.0
 language: en
 status: published
-canonical: https://zack.md/notes/posthog-first-1000-users.md
+canonical: https://zack.md/startups/posthog-first-1000-users.md
 ---
 
 # How PostHog got its first 1,000 users, step by step
