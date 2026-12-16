@@ -1,5 +1,5 @@
 // Counts every commit a GitHub account has made and writes the totals to
-// public/stats.json and public/stats.md.
+// public/stats.json and as one line under the name on the homepage.
 //
 // Usage: GITHUB_TOKEN=... bun scripts/commit-stats.mjs
 //
@@ -17,7 +17,7 @@
 // messages, and code never leave this script, so its output is safe to
 // publish and its logs are safe to show in a public Actions run.
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BLOCK } from "../aggregator/privacy.ts";
 
@@ -283,68 +283,14 @@ const stats = {
 };
 
 const n = (x) => x.toLocaleString("en-US");
-const md = `---
-title: Commit stats
-description: Every commit on GitHub, counted and updated every week.
-date: 2026-12-16
-updated: ${updated}
-canonical: https://zack.md/stats.md
----
-
-# Commit stats
-
-Every commit on GitHub, across personal, work, and open source projects. A script recounts them every week.
-
-| | |
-| --- | ---: |
-| Commits | ${n(commits)} |
-| Lines added | ${n(additions)} |
-| Lines removed | ${n(deletions)} |
-| Net lines | ${n(additions - deletions)} |
-| Projects | ${n(projects)} |
-| Weeks with a commit | ${n(activeWeeks)} |
-| First commit | ${stats.totals.firstYear ?? "None yet"} |
-
-## By year
-
-| Year | Commits | Added | Removed |
-| --- | ---: | ---: | ---: |
-${[...yearList].reverse().map((y) => `| ${y.year} | ${n(y.commits)} | ${n(y.additions)} | ${n(y.deletions)} |`).join("\n")}
-
-## Languages
-
-The main language of each project, by number of projects.
-
-${stats.languages.map((l) => `- ${l.name}: ${n(l.projects)}`).join("\n") || "- None yet"}
-
-## Pull requests
-
-| | |
-| --- | ---: |
-| Opened | ${n(prTotals.opened)} |
-| Merged | ${n(prTotals.merged)} |
-| Still open | ${n(prTotals.open)} |
-| Reviewed for others | ${n(prTotals.reviewed)} |
-| Issues opened | ${n(prTotals.issues)} |
-
-${prYears.length ? `| Year | Opened | Merged |
-| --- | ---: | ---: |
-${[...prYears].reverse().map((y) => `| ${y.year} | ${n(y.opened)} | ${n(y.merged)} |`).join("\n")}` : ""}
-
-Titles of merged pull requests are on the [pull requests page](/prs).
-
-## How it's counted
-
-- Commits come from GitHub's contributor stats for each project's main branch, so work on other branches shows up once it's merged.
-- Only commits GitHub links to the account count. Commits made under an email address the account doesn't list are missed.
-- Forks are skipped so the same work isn't counted twice.${skippedForks ? ` That left out ${n(skippedForks)}.` : ""}
-- GitHub doesn't give line counts for very large projects, or for people outside a project's top 100 contributors. ${commitsOnly ? `${n(commitsOnly)} ${commitsOnly === 1 ? "project adds" : "projects add"} commits but no lines here.` : "None of the projects here hit that limit."}
-- Pull request counts come from GitHub search, which covers every project the account can see.
-- Private and work projects add to the totals. Their names, commit messages, and code stay private. A pull request title from one only shows up after it passes a privacy check and gets approved by hand.
-
-The raw numbers are in [stats.json](/stats.json).
-`;
 
 writeFileSync(join(OUT, "stats.json"), JSON.stringify(stats, null, 2) + "\n");
-writeFileSync(join(OUT, "stats.md"), md);
+
+// Totals under the name on the homepage, between the stats markers.
+const indexPath = join(OUT, "index.html");
+try {
+	const index = readFileSync(indexPath, "utf8");
+	const line = `<p class="meta">${n(commits)} commits · <a href="/prs">${n(prTotals.merged)} pull requests merged</a> · ${n(additions)} lines added · ${n(deletions)} removed</p>`;
+	writeFileSync(indexPath, index.replace(/<!-- stats -->[\s\S]*?<!-- \/stats -->/, `<!-- stats -->${line}<!-- /stats -->`));
+} catch {}
 console.log(`Counted ${n(commits)} commits in ${n(projects)} projects (+${n(additions)} / -${n(deletions)}). Skipped ${skippedForks} forks, ${unreadable} unreadable, ${commitsOnly} without line counts.`);
