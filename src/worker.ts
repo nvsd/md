@@ -254,10 +254,28 @@ async function markdownPage(req: Request, url: URL, env: Env): Promise<Response>
   }
   const page = renderMarkdown(await res.text(), url.pathname);
   const body = `<article class="prose">${page.html}</article>
-<p class="muted raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
+${await backlinks(env, url)}<p class="muted raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
   return new Response(req.method === "HEAD" ? null : document(page.title, body, { description: page.description, crumb: crumb(url.pathname) }), {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", vary: "Accept", "x-rendered": "markdown" },
   });
+}
+
+// "Linked from": the other files that link here, as listed in files.json by `bun run index`.
+type Listed = { title: string; path: string; backlinks?: { title: string; path: string }[] };
+async function backlinks(env: Env, url: URL): Promise<string> {
+  try {
+    const res = await env.ASSETS.fetch(new Request(url.origin + "/files.json"));
+    if (!res.ok) return "";
+    const folders = (await res.json()) as { files: Listed[] }[];
+    const path = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+    const links = folders.flatMap((f) => f.files).find((f) => f.path === path)?.backlinks ?? [];
+    if (!links.length) return "";
+    return `<nav class="backlinks" aria-label="Linked from"><h2>Linked from</h2><ul>${
+      links.map((l) => `<li><a href="/${esc(l.path)}">${esc(l.title)}</a></li>`).join("")}</ul></nav>
+`;
+  } catch {
+    return "";
+  }
 }
 
 function crumb(path: string): string {

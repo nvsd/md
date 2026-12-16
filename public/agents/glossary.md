@@ -8,7 +8,7 @@ canonical: https://zack.md/agents/glossary.md
 
 # Glossary
 
-Shared terms for code, reviews, tickets, and proofs, so people and agents mean the same thing. Each term links to a page with real examples, causes, and how to prevent it.
+Shared terms for code, reviews, tickets, and proofs, so people and agents mean the same thing. Each term links to a page with real examples, causes, and how to prevent it. The terms back up the [principles](/agents/principles.md).
 
 | Term | Also known as | Summary |
 | :--- | :--- | :--- |
