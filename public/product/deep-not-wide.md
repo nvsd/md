@@ -8,7 +8,7 @@ author: Zack Novosad
 generator: Claude Code
 source:
   title: Glossary
-  url: https://zack.md/notes/deep-not-wide.md
+  url: https://zack.md/product/deep-not-wide.md
   author: Zack Novosad
   publisher: Zack Novosad
   published: 2026-12-16
@@ -23,7 +23,7 @@ taxonomy_version: 1
 humanizer: blader/humanizer 5.0.0
 language: en
 status: published
-canonical: https://zack.md/notes/deep-not-wide.md
+canonical: https://zack.md/product/deep-not-wide.md
 ---
 
 # A glossary for judging product features

@@ -3,7 +3,7 @@ title: Voice
 description: How to write and talk, for people and AI agents. Use it anywhere.
 date: 2026-12-16
 updated: 2026-12-16
-canonical: https://zack.md/voice.md
+canonical: https://zack.md/agents/voice.md
 ---
 
 # Voice

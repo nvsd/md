@@ -1,11 +1,11 @@
-// Checks every note in public/notes/ against public/taxonomy.md.
+// Checks every note against public/agents/taxonomy.md. A note lives in the
+// folder named for its domain label: public/<domain>/<slug>.md.
 // Usage: bun run check   (exits non-zero on any problem)
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 
 const root = new URL("..", import.meta.url).pathname;
-const notesDir = join(root, "public/notes");
 
 function frontMatter(text, file) {
 	const m = text.match(/^---\n([\s\S]*?)\n---\n/);
@@ -15,7 +15,7 @@ function frontMatter(text, file) {
 
 // Facet values come from the tables under "### <facet>"; counts from the Rules table.
 function loadTaxonomy() {
-	const text = readFileSync(join(root, "public/taxonomy.md"), "utf8");
+	const text = readFileSync(join(root, "public/agents/taxonomy.md"), "utf8");
 	const version = frontMatter(text, "taxonomy.md").taxonomy_version;
 	const values = {};
 	let facet = null;
@@ -40,20 +40,25 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const tax = loadTaxonomy();
 const problems = [];
-const files = readdirSync(notesDir).filter((f) => f.endsWith(".md"));
+const files = tax.values.domain.flatMap((d) => {
+	try { return readdirSync(join(root, "public", d)).filter((f) => f.endsWith(".md")).map((f) => `${d}/${f}`); }
+	catch { return []; }
+});
 
 for (const file of files) {
 	const err = (msg) => problems.push(`${file}: ${msg}`);
 	let fm;
-	try { fm = frontMatter(readFileSync(join(notesDir, file), "utf8"), file); }
+	try { fm = frontMatter(readFileSync(join(root, "public", file), "utf8"), file); }
 	catch (e) { err(e.message); continue; }
 
 	for (const k of REQUIRED) if (fm[k] == null || fm[k] === "") err(`missing ${k}`);
 	for (const k of REQUIRED_SOURCE) if (!fm.source?.[k]) err(`missing source.${k}`);
 	for (const k of ["date", "updated"]) if (fm[k] && !DATE.test(String(fm[k]))) err(`${k} must be YYYY-MM-DD`);
 	for (const k of ["published", "accessed"]) if (fm.source?.[k] && !DATE.test(String(fm.source[k]))) err(`source.${k} must be YYYY-MM-DD`);
-	if (fm.slug && file !== `${fm.slug}.md`) err(`file name must be ${fm.slug}.md`);
-	if (fm.slug && fm.canonical !== `https://zack.md/notes/${fm.slug}.md`) err(`canonical must be https://zack.md/notes/${fm.slug}.md`);
+	const domain = (fm.labels ?? []).find((l) => String(l).startsWith("domain/"))?.slice(7);
+	const want = `${domain}/${fm.slug}.md`;
+	if (fm.slug && domain && file !== want) err(`must be at public/${want}, the folder for its domain`);
+	if (fm.slug && domain && fm.canonical !== `https://zack.md/${want}`) err(`canonical must be https://zack.md/${want}`);
 	if (fm.taxonomy_version !== tax.version) err(`taxonomy_version is ${fm.taxonomy_version}, taxonomy is v${tax.version}`);
 	if (!["draft", "published"].includes(fm.status)) err(`status must be draft or published`);
 

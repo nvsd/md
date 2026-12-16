@@ -6,7 +6,8 @@
     "dev": "cf dev",
     "deploy": "cf deploy",
     "check": "node scripts/check-notes.mjs",
-    "stats": "bun scripts/commit-stats.mjs"
+    "stats": "bun scripts/commit-stats.mjs",
+    "index": "bun scripts/build-index.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2",
