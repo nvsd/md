@@ -41,6 +41,18 @@
     "about": "Rules for AI agents that write or work for Zack.",
     "files": [
       {
+        "title": "Glossary",
+        "path": "agents/glossary.md",
+        "date": "2026-12-16",
+        "labels": []
+      },
+      {
+        "title": "Principles",
+        "path": "agents/principles.md",
+        "date": "2026-12-16",
+        "labels": []
+      },
+      {
         "title": "Taxonomy for zack.md notes",
         "path": "agents/taxonomy.md",
         "date": "2026-12-16",
@@ -49,6 +61,12 @@
       {
         "title": "Voice",
         "path": "agents/voice.md",
+        "date": "2026-12-16",
+        "labels": []
+      },
+      {
+        "title": "Watch out for nerfing (sandbagging)",
+        "path": "agents/nerfing.md",
         "date": "2026-12-16",
         "labels": []
       }
