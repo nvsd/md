@@ -5,13 +5,15 @@ recent Claude Code sessions (Projects, CLI, desktop, web, iOS) into small
 JSON **cards**, one per session. Pages, taxonomy and resume data are built
 from the cards later; this step only collects.
 
-Paths below are relative to the repository root. `WORKLOG` is the folder
-that holds the cards and state (`worklog/` by default; it is gitignored
-because this repository is public).
+Code lives in this public repository (nvsd/md). Cards, state and the
+config with private filters live in the private repository nvsd/worklog,
+called `WORKLOG` below: attach it to the session and clone it. Never copy
+anything from `WORKLOG` into nvsd/md. Cards reach the public site only
+when approved at zack.md/review.
 
 ## 1. Load state
 
-- Read `aggregator/config.json`.
+- Read `WORKLOG/config.json` (shape: `aggregator/config.example.json`).
 - Read `WORKLOG/state.json` if it exists. It maps a session's hashed id to
   the `updated_at` it was carded at: `{ "seen": { "<hash>": "<iso>" } }`.
   Missing file = first run; use `config.backfill_since` as the start.
@@ -63,7 +65,7 @@ session id filled in:
 >   directory, account/vault/customer/tenant names, IDs, commit SHAs,
 >   PR numbers, prices or revenue, health, money, relationships, or
 >   anything about job hunting.
-> - Products and projects may be named only via `config.projects` (map the
+> - Products and projects may be named only via `WORKLOG/config.json` `projects` (map the
 >   repository to its public name). An unmapped private repository becomes
 >   `"project": "Private project"`.
 > - Return `skip` for sessions that are personal, trivial (no real work),
@@ -91,6 +93,9 @@ For each returned card:
 
 Add any new library, tool or skill names to `aggregator/vocabulary.json`
 so later runs reuse the same spelling.
+
+Commit the new cards, `state.json`, `skipped.json` and any vocabulary
+changes to `WORKLOG` on `main` and push. The review page reads `main`.
 
 ## 5. Report
 

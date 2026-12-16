@@ -1,3 +1,5 @@
 node_modules
 .cloudflare
 worklog/
+.env
+.dev.vars

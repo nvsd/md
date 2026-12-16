@@ -1,0 +1,9 @@
+{
+  "backfill_since": "2026-12-01T00:00:00Z",
+  "projects": {
+    "owner/repo": "Public project name"
+  },
+  "exclude": {
+    "title_patterns": ["words that mark a session as private"]
+  }
+}
