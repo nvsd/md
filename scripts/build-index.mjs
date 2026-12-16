@@ -72,12 +72,11 @@ const block = (f) => `<section class="folder">
         <a class="more" href="/${f.name}/">show more <span aria-hidden="true">→</span></a>
       </section>`;
 
-// Homepage blocks. The pull request block is filled in by the Worker at request time.
+// Homepage blocks.
 const indexPath = join(pub, "index.html");
 const index = readFileSync(indexPath, "utf8");
 const blocks = `<!-- folders -->
       ${folders.map(block).join("\n      ")}
-      <!-- prs --><!-- /prs -->
       <!-- /folders -->`;
 writeFileSync(indexPath, index.replace(/<!-- folders -->[\s\S]*?<!-- \/folders -->/, blocks));
 

@@ -3,11 +3,7 @@
 //
 // Usage: GITHUB_TOKEN=... bun scripts/commit-stats.mjs
 //
-// It also counts pull requests and collects their titles. Titles from public
-// projects go on the page after the privacy check. Titles from private
-// projects are written only to the private worklog repository (WORKLOG_REPO,
-// default nvsd/worklog) as prs/pending.json, without project names, and wait
-// for approval on /review before they show up on /prs.
+// It also counts pull requests opened, merged, and reviewed.
 //
 // The token decides what gets counted. A classic token with the `repo` and
 // `read:org` scopes (authorized for single sign-on in any organization that
@@ -16,18 +12,14 @@
 // Privacy: only totals are written or printed. Project names, commit
 // messages, and code never leave this script, so its output is safe to
 // publish and its logs are safe to show in a public Actions run.
-import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BLOCK } from "../aggregator/privacy.ts";
 
 const API = process.env.GITHUB_API || "https://api.github.com";
 const TOKEN = process.env.GITHUB_TOKEN;
 const ROOT = new URL("..", import.meta.url).pathname;
 const OUT = process.env.STATS_OUT || join(ROOT, "public");
 const SEARCH_LIMIT = 1000; // GitHub search never returns more than this
-const WORKLOG = process.env.WORKLOG_REPO ?? "nvsd/worklog";
-const RECENT_PUBLIC = 200;
 
 if (!TOKEN) {
 	console.error("Set GITHUB_TOKEN.");
@@ -37,11 +29,9 @@ if (!TOKEN) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Errors name only the status, never the path, so logs never show a project name.
-async function gh(path, { allow202 = false, method = "GET", body } = {}) {
+async function gh(path, { allow202 = false } = {}) {
 	for (let attempt = 0; ; attempt++) {
 		const res = await fetch(path.startsWith("http") ? path : API + path, {
-			method,
-			body: body && JSON.stringify(body),
 			headers: {
 				authorization: `Bearer ${TOKEN}`,
 				accept: "application/vnd.github+json",
@@ -191,63 +181,13 @@ const prTotals = {
 };
 
 const prYears = [];
-const publicTitles = [];
-const privateTitles = [];
-const looksPrivate = (t) => BLOCK.some(([, re]) => re.test(t));
-const prId = (i) => createHash("sha256").update(i.html_url).digest("hex").slice(0, 12);
-
-// Splitting by year keeps each search under the 1,000 result cap.
-async function mergedIn(year, visibility, keep) {
-	const q = `type:pr ${who} is:merged is:${visibility} merged:${year}-01-01..${year}-12-31`;
-	for (let page = 1; page <= SEARCH_LIMIT / 100; page++) {
-		const res = await search(q, 100, page);
-		for (const i of res.items) keep(i);
-		if (res.items.length < 100) return;
-	}
-}
-
 for (let y = startYear; y <= thisYear; y++) {
 	const range = `${y}-01-01..${y}-12-31`;
 	const opened = await count(`type:pr ${who} created:${range}`);
 	const merged = await count(`type:pr ${who} is:merged merged:${range}`);
 	if (opened || merged) prYears.push({ year: y, opened, merged });
-	if (!merged) continue;
-	await mergedIn(y, "public", (i) => {
-		const title = i.title.trim();
-		if (looksPrivate(title)) return;
-		const [owner, name] = i.repository_url.split("/repos/")[1].split("/");
-		publicTitles.push({
-			title,
-			// The account's own projects go by project name alone, so the page never shows the account name.
-			project: owner.toLowerCase() === login.toLowerCase() ? name : `${owner}/${name}`,
-			merged: (i.pull_request?.merged_at || i.closed_at).slice(0, 10),
-		});
-	});
-	for (const visibility of ["private", "internal"])
-		await mergedIn(y, visibility, (i) => {
-			privateTitles.push({ id: prId(i), title: i.title.trim(), merged: (i.pull_request?.merged_at || i.closed_at).slice(0, 10) });
-		});
 }
-publicTitles.sort((a, b) => b.merged.localeCompare(a.merged));
-privateTitles.sort((a, b) => b.merged.localeCompare(a.merged));
-
-// Private titles go to the private repository only, for review. Nothing here is printed.
-let pendingSaved = false;
-if (privateTitles.length) {
-	const path = `/repos/${WORKLOG}/contents/prs/pending.json`;
-	const current = await gh(path);
-	const res = await gh(path, {
-		method: "PUT",
-		body: {
-			message: "Update pending pull request titles",
-			content: Buffer.from(JSON.stringify(privateTitles, null, 2) + "\n").toString("base64"),
-			...(current.body?.sha ? { sha: current.body.sha } : {}),
-		},
-	});
-	pendingSaved = res.status === 200 || res.status === 201;
-	if (!pendingSaved) console.log(`Couldn't save private titles for review (status ${res.status}).`);
-}
-console.log(`Pull requests: ${prTotals.opened} opened, ${prTotals.merged} merged, ${publicTitles.length} public titles, ${privateTitles.length} private titles ${pendingSaved ? "sent for review" : "not saved"}.`);
+console.log(`Pull requests: ${prTotals.opened} opened, ${prTotals.merged} merged.`);
 
 // ---------- write ----------
 
@@ -277,7 +217,6 @@ const stats = {
 	pullRequests: {
 		totals: prTotals,
 		years: prYears,
-		recent: publicTitles.slice(0, RECENT_PUBLIC),
 	},
 	coverage: { skippedForks, unreadable, commitsOnly, searchLimit: SEARCH_LIMIT },
 };
@@ -290,7 +229,7 @@ writeFileSync(join(OUT, "stats.json"), JSON.stringify(stats, null, 2) + "\n");
 const indexPath = join(OUT, "index.html");
 try {
 	const index = readFileSync(indexPath, "utf8");
-	const line = `<p class="meta">${n(commits)} commits · <a href="/prs/">${n(prTotals.merged)} pull requests merged</a> · <span class="diff"><span class="add" title="lines added">+${n(additions)}</span> <span class="del" title="lines removed">−${n(deletions)}</span></span></p>`;
+	const line = `<p class="meta">${n(commits)} commits · ${n(prTotals.merged)} pull requests merged · <span class="diff"><span class="add" title="lines added">+${n(additions)}</span> <span class="del" title="lines removed">−${n(deletions)}</span></span></p>`;
 	writeFileSync(indexPath, index.replace(/<!-- stats -->[\s\S]*?<!-- \/stats -->/, `<!-- stats -->${line}<!-- /stats -->`));
 } catch {}
 console.log(`Counted ${n(commits)} commits in ${n(projects)} projects (+${n(additions)} / -${n(deletions)}). Skipped ${skippedForks} forks, ${unreadable} unreadable, ${commitsOnly} without line counts.`);
