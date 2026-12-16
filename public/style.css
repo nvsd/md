@@ -27,8 +27,11 @@ h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 1rem; }
 
 a { color: inherit; }
 
+h2 { font-size: 1rem; font-weight: 600; margin: 2rem 0 0.5rem; }
+
+ul { padding-left: 1.25rem; }
+
 h1 a { text-decoration: none; }
-h2 { font-size: 1rem; font-weight: 600; margin: 2.5rem 0 1rem; }
 h3 { font-size: 1rem; font-weight: 600; margin: 0.25rem 0 0.5rem; }
 .muted { opacity: 0.6; font-size: 0.85rem; margin: 0; }
 .card { border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent); border-radius: 8px; padding: 1rem 1.25rem; margin: 0 0 1rem; }
