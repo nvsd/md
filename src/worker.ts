@@ -3,9 +3,11 @@
 //             Approve and Reject (a bare-bones pull request). Behind
 //             Cloudflare Access; the Worker also verifies the Access token.
 //   /work     public page of approved cards
+//   *.md      rendered as HTML for browsers; raw for everyone else (or ?raw)
 // Approved cards are copied into KV, so the public page never reads the
 // private repository.
 import { scanCard } from "../aggregator/privacy";
+import { renderMarkdown, wantsHtml } from "./markdown";
 
 interface Env {
   ASSETS: Fetcher;
@@ -37,6 +39,7 @@ export default {
         if (req.method === "POST") return decide(path, req, env);
         return html(await reviewPage(env, url.searchParams.get("msg")));
       }
+      if (path.endsWith(".md")) return markdownPage(req, url, env);
       return env.ASSETS.fetch(req);
     } catch (err) {
       console.error(err);
@@ -221,6 +224,33 @@ async function workPage(env: Env): Promise<string> {
 ${timeline}`);
 }
 
+// ---------- markdown ----------
+
+async function markdownPage(req: Request, url: URL, env: Env): Promise<Response> {
+  const res = await env.ASSETS.fetch(req);
+  if (!res.ok || !wantsHtml(req, url)) {
+    const out = new Response(res.body, res);
+    if (res.ok) {
+      // Plain text so browsers show ?raw inline instead of downloading it.
+      out.headers.set("content-type", "text/plain; charset=utf-8");
+      out.headers.set("x-content-type-options", "nosniff");
+    }
+    out.headers.append("vary", "Accept");
+    return out;
+  }
+  const page = renderMarkdown(await res.text(), url.pathname);
+  const body = `<article class="prose">${page.html}</article>
+<p class="muted raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
+  return new Response(req.method === "HEAD" ? null : document(page.title, body, { description: page.description, crumb: crumb(url.pathname) }), {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300", vary: "Accept" },
+  });
+}
+
+function crumb(path: string): string {
+  const dir = path.split("/").slice(1, -1)[0];
+  return `<a href="/">Zack Novosad</a>${dir ? ` / ${esc(dir)}` : ""}`;
+}
+
 // ---------- html ----------
 
 function cardBody(c: Card): string {
@@ -236,19 +266,24 @@ function cardBody(c: Card): string {
 }
 
 function layout(title: string, body: string, noindex = false): string {
+  return document(title, `<h1><a href="/">Zack Novosad</a> / ${esc(title.toLowerCase())}</h1>
+    ${body}`, { noindex, description: "What Zack Novosad has been building." });
+}
+
+function document(title: string, body: string, opts: { noindex?: boolean; description?: string; crumb?: string } = {}): string {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(title)} · Zack Novosad</title>
-  ${noindex ? `<meta name="robots" content="noindex">` : `<meta name="description" content="What Zack Novosad has been building.">`}
+  ${opts.noindex ? `<meta name="robots" content="noindex">` : opts.description ? `<meta name="description" content="${esc(opts.description)}">` : ""}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main>
-    <h1><a href="/">Zack Novosad</a> / ${esc(title.toLowerCase())}</h1>
+    ${opts.crumb ? `<nav class="crumb">${opts.crumb}</nav>` : ""}
     ${body}
   </main>
 </body>

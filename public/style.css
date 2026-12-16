@@ -2,6 +2,10 @@
   color-scheme: light dark;
   --fg: #1a1a1a;
   --bg: #fafaf8;
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --line: color-mix(in srgb, var(--fg) 15%, transparent);
+  --tint: color-mix(in srgb, var(--fg) 6%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -10,24 +14,35 @@
 
 * { box-sizing: border-box; }
 
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
 body {
   margin: 0;
-  font: 18px/1.6 ui-monospace, "SF Mono", Menlo, monospace;
+  font: 17px/1.65 var(--sans);
   color: var(--fg);
   background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-kerning: normal;
 }
 
+code, kbd, pre, samp { font-family: var(--mono); font-size: 0.875em; }
+
 main {
-  max-width: 40rem;
+  max-width: 42rem;
   margin: 0 auto;
   padding: 4rem 1.5rem;
 }
 
-h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 1rem; }
+h1, h2, h3, h4 { line-height: 1.25; letter-spacing: -0.01em; text-wrap: balance; }
+h1 { font-size: 1.5rem; font-weight: 650; margin: 0 0 1rem; }
 
-a { color: inherit; }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+a:hover { text-decoration-color: currentColor; }
+p, li { text-wrap: pretty; }
 
-h2 { font-size: 1rem; font-weight: 600; margin: 2rem 0 0.5rem; }
+h2 { font-size: 1.15rem; font-weight: 600; margin: 2.25rem 0 0.5rem; }
 
 ul { padding-left: 1.25rem; }
 
@@ -50,3 +65,50 @@ button:disabled { opacity: 0.3; cursor: not-allowed; }
 input { font: inherit; padding: 0.35rem 0.5rem; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); background: transparent; color: inherit; display: block; margin-top: 0.25rem; }
 ul.plain { list-style: none; padding: 0; font-size: 0.85rem; }
 details summary { cursor: pointer; margin-top: 2rem; font-size: 0.9rem; }
+
+/* ---------- rendered markdown ---------- */
+
+.crumb { font-size: 0.85rem; opacity: 0.6; margin: 0 0 2.5rem; }
+.crumb a { text-decoration: none; }
+.crumb a:hover { text-decoration: underline; }
+.raw { margin-top: 3rem; }
+
+.prose { overflow-wrap: break-word; }
+.prose > :first-child { margin-top: 0; }
+.prose h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 0.75rem; }
+.prose h2 { font-size: 1.4rem; font-weight: 650; margin: 2.75rem 0 0.75rem; }
+.prose h3 { font-size: 1.15rem; font-weight: 600; margin: 2rem 0 0.5rem; }
+.prose h4, .prose h5, .prose h6 { font-size: 1rem; font-weight: 600; margin: 1.5rem 0 0.5rem; }
+.prose p { margin: 0 0 1.1rem; }
+.prose strong { font-weight: 650; }
+.prose ul, .prose ol { margin: 0 0 1.1rem; padding-left: 1.5rem; }
+.prose li { margin: 0.3rem 0; }
+.prose li > ul, .prose li > ol { margin: 0.3rem 0 0; }
+.prose li::marker { color: color-mix(in srgb, var(--fg) 55%, transparent); }
+.prose ol > li::marker { font-variant-numeric: tabular-nums; }
+.prose li > input[type="checkbox"] { margin: 0 0.4rem 0 -1.4rem; vertical-align: middle; }
+.prose li:has(> input[type="checkbox"]) { list-style: none; }
+
+.prose blockquote { margin: 0 0 1.1rem; padding: 0.1rem 0 0.1rem 1rem; border-left: 3px solid var(--line); color: color-mix(in srgb, var(--fg) 75%, transparent); }
+.prose blockquote > :last-child { margin-bottom: 0; }
+
+.prose :not(pre) > code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--tint); }
+.prose pre { margin: 0 0 1.25rem; padding: 0.9rem 1rem; border-radius: 8px; background: var(--tint); border: 1px solid var(--line); overflow-x: auto; line-height: 1.5; tab-size: 2; }
+.prose pre code { font-size: 0.85rem; background: none; padding: 0; }
+.prose kbd { padding: 0.05em 0.4em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; }
+
+.prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5rem 0; }
+.prose img, .prose video { max-width: 100%; height: auto; border-radius: 6px; }
+
+.prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 1.25rem; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.prose th, .prose td { padding: 0.45rem 0.9rem 0.45rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.prose th { font-weight: 600; border-bottom-color: color-mix(in srgb, var(--fg) 35%, transparent); white-space: nowrap; }
+.prose td code { white-space: nowrap; }
+
+.prose dl { margin: 0 0 1.1rem; }
+.prose dt { font-weight: 600; margin-top: 0.75rem; }
+.prose dd { margin: 0.2rem 0 0 1.25rem; }
+
+.prose .meta { margin: 0 0 2rem; font-size: 0.85rem; }
+.prose .meta p { margin: 0.25rem 0; opacity: 0.75; }
+.prose .meta p:has(.chip) { opacity: 1; }

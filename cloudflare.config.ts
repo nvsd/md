@@ -9,9 +9,10 @@ export default defineConfig({
 			"zack.md",
 		],
 		assets: {
-			runWorkerFirst: ["/review", "/review/*", "/work"],
+			runWorkerFirst: ["/review", "/review/*", "/work", "/*.md", "/*/*.md", "/*/*/*.md"],
 		},
 		env: {
+			ASSETS: bindings.assets(),
 			WORK: bindings.kv(),
 			WORKLOG_REPO: bindings.text("nvsd/worklog"),
 			GITHUB_API: bindings.text("https://api.github.com"),

@@ -10,7 +10,10 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2",
     "cf": "^1.1.0",
-    "vite": "^8.4.4",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "marked": "^18.4.2",
     "yaml": "^2.9.1"
   }
 }
