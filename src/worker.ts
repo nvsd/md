@@ -280,7 +280,7 @@ async function backlinks(env: Env, url: URL): Promise<string> {
 
 function crumb(path: string): string {
   const dir = path.split("/").slice(1, -1)[0];
-  return `<a href="/">Zack Novosad</a>${dir ? ` / ${esc(dir)}` : ""}`;
+  return `<a href="/">Zack Novosad</a>${dir ? ` / <a href="/${esc(dir)}/">${esc(dir)}</a>` : ""}`;
 }
 
 // ---------- html ----------
