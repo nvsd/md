@@ -1,0 +1,12 @@
+{
+  "backfill_since": "2026-12-01T00:00:00Z",
+  "worklog_dir": "worklog",
+  "projects": {
+    "builtbyfriends/buildwithfriends": "BuildWithFriends",
+    "builtbyfriends/crowded": "Crowded",
+    "nvsd/md": "zack.md"
+  },
+  "exclude": {
+    "title_patterns": ["find a job", "resume", "cover letter", "interview", "testflight"]
+  }
+}
