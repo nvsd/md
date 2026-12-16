@@ -29,6 +29,8 @@ jobs:
         with:
           ref: main
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
       - name: Count commits and pull requests
         env:
           GITHUB_TOKEN: ${{ secrets.STATS_TOKEN }}

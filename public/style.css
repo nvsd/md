@@ -120,29 +120,38 @@ details summary { cursor: pointer; margin-top: 2rem; font-size: 0.9rem; }
 .meta a { text-decoration: none; }
 .meta a:hover { text-decoration: underline; }
 
-/* Folder views: plain lists, no boxes. */
+/* Folder views: ui-sdk's tree, plain rows, no boxes. */
 .mono, .path, .folder-name, .crumb { font-family: var(--mono); }
 .tree .root { margin: 0 0 0.5rem; font-size: 0.8rem; opacity: 0.6; }
-.folder { margin: 0 0 1.25rem; }
-.folder-head { display: flex; align-items: center; gap: 0.5rem; }
-.folder-name { font-size: 0.95rem; font-weight: 600; text-decoration: none; }
-.folder-head .count { margin-left: auto; font-size: 0.8rem; opacity: 0.6; }
-.about { margin: 0 0 0.25rem 1.6rem; font-size: 0.85rem; opacity: 0.65; }
-.rows { list-style: none; margin: 0; padding: 0 0 0 1.6rem; }
-.row { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.45rem 0; }
-.row .body { flex: 1; min-width: 0; }
-.row .file { margin-top: 0.35rem; opacity: 0.5; flex: none; }
-.row time { font-size: 0.8rem; opacity: 0.6; white-space: nowrap; line-height: 1.9; }
+ui-tree, ui-tree-item, ui-tree-group { display: block; }
+ui-tree-group { padding-left: 1.6rem; }
+ui-tree-group[hidden] { display: none; }
+[data-slot="tree-label"] { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.4rem 0.25rem; border-radius: 6px; color: inherit; text-decoration: none; cursor: default; }
+a[data-slot="tree-label"] { cursor: pointer; }
+a[data-slot="tree-label"] .title { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+a[data-slot="tree-label"]:hover .title { text-decoration-color: currentColor; }
+[data-slot="tree-label"][data-branch] { cursor: pointer; align-items: center; margin-top: 0.5rem; }
+ui-tree-item:focus-visible { outline: none; }
+ui-tree-item:focus-visible > [data-slot="tree-label"] { outline: 2px solid var(--fg); outline-offset: 1px; }
+[data-slot="tree-indicator"] { display: inline-flex; width: 14px; flex: none; opacity: 0.6; transition: transform 120ms ease; }
+[data-slot="tree-indicator"][data-expanded] { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { [data-slot="tree-indicator"] { transition: none; } }
+.body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.folder-name { font-size: 0.95rem; font-weight: 600; }
+.about { font-size: 0.85rem; opacity: 0.65; }
+.count { font-size: 0.8rem; opacity: 0.6; white-space: nowrap; }
+.icon { flex: none; }
+.file { margin-top: 0.35rem; opacity: 0.5; }
+time { font-size: 0.8rem; opacity: 0.6; white-space: nowrap; line-height: 1.9; }
 .path { font-size: 0.75rem; opacity: 0.6; overflow-wrap: anywhere; line-height: 1.5; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
-.more { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 44px; margin-left: 1.6rem; font-size: 0.85rem; opacity: 0.75; text-decoration: none; }
-.more:hover { opacity: 1; text-decoration: underline; }
-.icon { flex: none; }
+a.more { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 44px; padding-left: 1.6rem; font-size: 0.85rem; opacity: 0.75; }
+a.more:hover { opacity: 1; text-decoration: underline; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .crumb { font-size: 0.8rem; opacity: 0.7; margin: 0 0 1.25rem; }
 .folder-title { display: flex; align-items: center; gap: 0.6rem; font-family: var(--mono); margin: 0 0 0.25rem; }
 .folder-title .icon { width: 24px; height: 24px; }
 .lede { margin: 0 0 1.5rem; opacity: 0.75; font-size: 0.95rem; }
-.lede + .folder .rows { padding-left: 0; }
 
 /* Lines added and removed, colored like a diff. Both shades pass 4.5:1 on their background. */
 .diff { font-family: var(--mono); font-size: 0.85em; white-space: nowrap; }

@@ -6,3 +6,7 @@
 /img/*
   Cache-Control: public, max-age=31536000, immutable
   X-Content-Type-Options: nosniff
+
+# Script files carry a content hash in their names too.
+/js/*
+  Cache-Control: public, max-age=31536000, immutable

@@ -1,11 +1,14 @@
 // Builds the site's folder views from the files themselves:
 //   - public/<folder>/index.html for every folder, listing everything in it
-//   - the folder blocks on the homepage, 5 newest each, between the
+//   - the file tree on the homepage, 5 newest per folder, between the
 //     <!-- folders --> markers in public/index.html
+//   - public/files.json, the same listing for agents
+//   - public/js/site.<hash>.js from client/site.ts: ui-sdk's tree and the
+//     WebMCP tools, linked from every page this script writes
 // Folders are each domain from the taxonomy that has notes, then agents/ and
 // skills/. A file's address is its path under public/, nothing else.
 // Usage: bun run index   (run after adding, moving or editing a file)
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 
@@ -58,27 +61,53 @@ folders.push({
 });
 for (const f of folders) f.items.sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
 
+const CHEVRON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
 const FOLDER_ICON = `<svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`;
 const FILE_ICON = `<svg class="icon file" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>`;
 
-const row = (it, chips = false) => `<li class="row">${FILE_ICON}<div class="body"><a href="/${esc(it.path)}">${esc(it.title)}</a><div class="path">${esc(it.path)}</div>${
-	chips && it.labels.length ? `<div class="chips">${it.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>` : ""
-}</div>${it.date ? `<time datetime="${it.date}">${day(it.date)}</time>` : ""}</li>`;
+// The client script, named by its content so it can be cached for good.
+const out = await Bun.build({ entrypoints: [join(root, "client/site.ts")], minify: true, target: "browser", format: "esm" });
+if (!out.success) throw new AggregateError(out.logs, "client build failed");
+const code = await out.outputs[0].text();
+const hash = new Bun.CryptoHasher("sha256").update(code).digest("hex").slice(0, 10);
+const jsDir = join(pub, "js");
+if (existsSync(jsDir)) for (const f of readdirSync(jsDir)) if (/^site\.[0-9a-f]+\.js$/.test(f)) rmSync(join(jsDir, f));
+await Bun.write(join(jsDir, `site.${hash}.js`), code);
+const SCRIPT = `<script type="module" src="/js/site.${hash}.js"></script>`;
 
-const block = (f) => `<section class="folder">
-        <div class="folder-head">${FOLDER_ICON}<a class="folder-name" href="/${f.name}/">${f.name}/</a><span class="count">${plural(f.items.length, ...f.unit)}</span></div>
-        <p class="about">${esc(f.about)}</p>
-        <ul class="rows">${f.items.slice(0, NEWEST).map((it) => row(it)).join("")}</ul>
-        <a class="more" href="/${f.name}/">show more <span aria-hidden="true">→</span></a>
-      </section>`;
+const fileItem = (it, chips = false) => `<ui-tree-item value="${esc(it.path)}" label="${esc(it.title)}">
+            <ui-tree-item-label as-child><a href="/${esc(it.path)}">${FILE_ICON}<span class="body"><span class="title">${esc(it.title)}</span><span class="path">${esc(it.path)}</span>${
+	chips && it.labels.length ? `<span class="chips">${it.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</span>` : ""
+}</span>${it.date ? `<time datetime="${it.date}">${day(it.date)}</time>` : ""}</a></ui-tree-item-label>
+          </ui-tree-item>`;
 
-// Homepage blocks.
+const branch = (f) => `<ui-tree-item value="${f.name}" label="${f.name}/">
+        <ui-tree-item-label><ui-tree-item-indicator>${CHEVRON}</ui-tree-item-indicator>${FOLDER_ICON}<span class="body"><span class="folder-name">${f.name}/</span><span class="about">${esc(f.about)}</span></span><span class="count">${plural(f.items.length, ...f.unit)}</span></ui-tree-item-label>
+        <ui-tree-group>
+          ${f.items.slice(0, NEWEST).map((it) => fileItem(it)).join("\n          ")}
+          <ui-tree-item value="${f.name}/" label="show more in ${f.name}/">
+            <ui-tree-item-label as-child><a class="more" href="/${f.name}/">show more<span class="visually-hidden"> in ${f.name}/</span> <span aria-hidden="true">→</span></a></ui-tree-item-label>
+          </ui-tree-item>
+        </ui-tree-group>
+      </ui-tree-item>`;
+
+// Homepage tree and script.
 const indexPath = join(pub, "index.html");
 const index = readFileSync(indexPath, "utf8");
-const blocks = `<!-- folders -->
-      ${folders.map(block).join("\n      ")}
+const tree = `<!-- folders -->
+      <ui-tree aria-label="zack.md" mode="none" expand-on-press default-expanded="${folders.map((f) => f.name).join(",")}">
+      ${folders.map(branch).join("\n      ")}
+      </ui-tree>
       <!-- /folders -->`;
-writeFileSync(indexPath, index.replace(/<!-- folders -->[\s\S]*?<!-- \/folders -->/, blocks));
+writeFileSync(indexPath, index
+	.replace(/<!-- folders -->[\s\S]*?<!-- \/folders -->/, tree)
+	.replace(/<!-- script -->[\s\S]*?<!-- \/script -->/, `<!-- script -->${SCRIPT}<!-- /script -->`));
+
+// The same listing for agents.
+writeFileSync(join(pub, "files.json"), JSON.stringify(folders.map((f) => ({
+	name: f.name, about: f.about,
+	files: f.items.map(({ title, path, date, labels }) => ({ title, path, date, labels })),
+})), null, 2) + "\n");
 
 // One page per folder, listing everything in it.
 for (const f of folders) {
@@ -91,18 +120,19 @@ for (const f of folders) {
   <meta name="description" content="${esc(f.about)}">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  ${SCRIPT}
 </head>
 <body>
   <main>
     <nav class="crumb mono"><a href="/">zack.md</a> / ${f.name} /</nav>
     <h1 class="folder-title">${FOLDER_ICON}${f.name}/</h1>
     <p class="lede">${esc(f.about)} ${plural(f.items.length, ...f.unit)}, newest first.</p>
-    <section class="folder">
-      <ul class="rows">${f.items.map((it) => row(it, true)).join("")}</ul>
-    </section>
+    <ui-tree aria-label="${f.name}/" mode="none" class="flat">
+          ${f.items.map((it) => fileItem(it, true)).join("\n          ")}
+    </ui-tree>
   </main>
 </body>
 </html>
 `);
 }
-console.log(`Built ${folders.length} folders: ${folders.map((f) => `${f.name}/ (${f.items.length})`).join(", ")}`);
+console.log(`Built ${folders.length} folders: ${folders.map((f) => `${f.name}/ (${f.items.length})`).join(", ")}; client js/site.${hash}.js`);
