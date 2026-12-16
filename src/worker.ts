@@ -3,6 +3,8 @@
 //             Approve and Reject (a bare-bones pull request). Behind
 //             Cloudflare Access; the Worker also verifies the Access token.
 //   /work     public page of approved cards
+//   /prs      merged pull request titles: public ones from stats.json, and
+//             private ones only after approval on /review
 //   *.md      rendered as HTML for browsers; raw for everyone else (or ?raw)
 // Approved cards are copied into KV, so the public page never reads the
 // private repository.
@@ -27,6 +29,11 @@ type Card = {
 type Decision = "approved" | "rejected";
 
 const APPROVED_KEY = "approved"; // one JSON array of approved cards, newest first
+const PRS_KEY = "prs"; // one JSON array of approved private pull request titles, newest first
+const PR_PAGE = 50; // private titles shown for review at once
+
+type PrTitle = { id: string; title: string; merged: string };
+type PublicPr = { title: string; project: string; merged: string };
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -34,6 +41,7 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
       if (path === "/work") return html(await workPage(env));
+      if (path === "/prs") return html(await prsPage(req, env));
       if (path === "/review" || path.startsWith("/review/")) {
         if (!(await accessVerified(req, env))) return new Response("Forbidden", { status: 403 });
         if (req.method === "POST") return decide(path, req, env);
@@ -139,6 +147,7 @@ async function approved(env: Env): Promise<Card[]> {
 }
 
 async function decide(path: string, req: Request, env: Env): Promise<Response> {
+  if (path.startsWith("/review/pr/")) return decidePr(path, req, env);
   const m = path.match(/^\/review\/([0-9a-f]{12})\/(approve|reject|undo)$/);
   if (!m) return new Response("Not found", { status: 404 });
   const [, id, action] = m;
@@ -161,6 +170,89 @@ async function decide(path: string, req: Request, env: Env): Promise<Response> {
   }
   await env.WORK.put(`d:${id}`, "", { metadata: { d: action === "approve" ? "approved" : "rejected" } });
   return redirect(`/review?msg=${action === "approve" ? "Approved" : "Rejected"}`);
+}
+
+// ---------- review: private pull request titles ----------
+
+async function pendingPrs(env: Env): Promise<PrTitle[]> {
+  const res = await gh(env, "/contents/prs/pending.json?ref=main", "application/vnd.github.raw+json");
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`GitHub file: ${res.status}`);
+  return (await res.json()) as PrTitle[];
+}
+
+async function prDecisions(env: Env): Promise<Set<string>> {
+  const out = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await env.WORK.list({ prefix: "p:", cursor });
+    for (const k of page.keys) out.add(k.name.slice(2));
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
+}
+
+async function approvedPrs(env: Env): Promise<PrTitle[]> {
+  return (await env.WORK.get<PrTitle[]>(PRS_KEY, "json")) ?? [];
+}
+
+const prHits = (t: PrTitle) => scanCard({ title: t.title });
+
+async function decidePr(path: string, req: Request, env: Env): Promise<Response> {
+  const m = path.match(/^\/review\/pr\/(?:([0-9a-f]{12})\/(approve|reject|undo)|(approve-page|reject-page))$/);
+  if (!m) return new Response("Not found", { status: 404 });
+  const [, one, oneAction, pageAction] = m;
+  let list = await approvedPrs(env);
+
+  if (oneAction === "undo") {
+    await env.WORK.put(PRS_KEY, JSON.stringify(list.filter((t) => t.id !== one)));
+    await env.WORK.delete(`p:${one}`);
+    return redirect("/review?msg=Moved+back+to+pending");
+  }
+
+  // The page actions act on exactly the ids the form showed, so nothing new slips in.
+  const ids = pageAction ? String((await req.formData()).get("ids") ?? "").split(",").filter((x) => /^[0-9a-f]{12}$/.test(x)) : [one];
+  const approve = (oneAction ?? pageAction) === "approve" || pageAction === "approve-page";
+  const pending = new Map((await pendingPrs(env)).map((t) => [t.id, t]));
+  let approvedCount = 0, skipped = 0;
+  for (const id of ids) {
+    const t = pending.get(id);
+    if (!t) continue;
+    if (approve) {
+      if (prHits(t).length) { skipped++; continue; }
+      list = [t, ...list.filter((x) => x.id !== id)];
+      approvedCount++;
+    }
+    await env.WORK.put(`p:${id}`, "", { metadata: { d: approve ? "approved" : "rejected" } });
+  }
+  if (approve) {
+    list.sort((a, b) => b.merged.localeCompare(a.merged));
+    await env.WORK.put(PRS_KEY, JSON.stringify(list));
+  }
+  const msg = approve ? `Approved ${approvedCount}${skipped ? `, left ${skipped} that look private` : ""}` : `Rejected ${ids.length}`;
+  return redirect(`/review?msg=${encodeURIComponent(msg)}`);
+}
+
+async function prReviewHtml(env: Env): Promise<string> {
+  const [all, done, live] = await Promise.all([pendingPrs(env), prDecisions(env), approvedPrs(env)]);
+  const waiting = all.filter((t) => !done.has(t.id));
+  const shown = waiting.slice(0, PR_PAGE);
+  const clean = shown.filter((t) => !prHits(t).length);
+  const rows = shown.map((t) => {
+    const hits = prHits(t);
+    return `<li><span class="muted">${esc(t.merged)}</span> ${esc(t.title)}${hits.length ? ` <span class="warn">Looks private: ${esc(hits[0])}</span>` : ""}
+  <form method="post" action="/review/pr/${t.id}/approve" class="inline"><button class="link" ${hits.length ? "disabled" : ""}>approve</button></form>
+  <form method="post" action="/review/pr/${t.id}/reject" class="inline"><button class="link">reject</button></form></li>`;
+  }).join("\n");
+  const decided = live.map((t) => `<li><span class="muted">approved</span> ${esc(t.title)} <form method="post" action="/review/pr/${t.id}/undo" class="inline"><button class="link">undo</button></form></li>`).join("");
+  return `<h2>Pull request titles from private projects (${waiting.length})</h2>
+${shown.length ? `<p class="muted">Approved titles appear on <a href="/prs">/prs</a> with no project name.</p>
+<div class="actions">
+  <form method="post" action="/review/pr/approve-page"><input type="hidden" name="ids" value="${clean.map((t) => t.id).join(",")}"><button ${clean.length ? "" : "disabled"}>Approve the ${clean.length} below that pass the check</button></form>
+  <form method="post" action="/review/pr/reject-page"><input type="hidden" name="ids" value="${shown.map((t) => t.id).join(",")}"><button class="secondary">Reject all ${shown.length} below</button></form>
+</div>
+<ul class="plain">${rows}</ul>` : `<p class="muted">Nothing waiting.</p>`}
+${decided ? `<details><summary>Approved titles (${live.length})</summary><ul class="plain">${decided}</ul></details>` : ""}`;
 }
 
 async function reviewPage(env: Env, msg: string | null): Promise<string> {
@@ -194,7 +286,8 @@ async function reviewPage(env: Env, msg: string | null): Promise<string> {
 ${msg ? `<p class="msg">${esc(msg)}</p>` : ""}
 <h2>Pending (${cards.length})</h2>
 ${pendingHtml}
-${decidedHtml ? `<details><summary>Decided (${live.length + rejected.length})</summary><ul class="plain">${decidedHtml}</ul></details>` : ""}`, true);
+${decidedHtml ? `<details><summary>Decided (${live.length + rejected.length})</summary><ul class="plain">${decidedHtml}</ul></details>` : ""}
+${await prReviewHtml(env)}`, true);
 }
 
 // ---------- public ----------
@@ -222,6 +315,24 @@ async function workPage(env: Env): Promise<string> {
   return layout("Work", `<p class="muted">What I've been building, distilled from my sessions with Claude.</p>
 <section class="stack">${stack}</section>
 ${timeline}`);
+}
+
+async function prsPage(req: Request, env: Env): Promise<string> {
+  const stats = await env.ASSETS.fetch(new Request(new URL("/stats.json", req.url)));
+  const pub: PublicPr[] = stats.ok ? (((await stats.json()) as { pullRequests?: { recent?: PublicPr[] } }).pullRequests?.recent ?? []) : [];
+  const priv = await approvedPrs(env);
+  const all = [...pub.map((p) => ({ ...p })), ...priv.map((p) => ({ title: p.title, project: "Private project", merged: p.merged }))]
+    .sort((a, b) => b.merged.localeCompare(a.merged));
+  if (!all.length) return layout("Pull requests", `<p class="muted">Nothing here yet.</p>`);
+
+  const byMonth = new Map<string, typeof all>();
+  for (const p of all) {
+    const m = p.merged.slice(0, 7);
+    byMonth.set(m, [...(byMonth.get(m) ?? []), p]);
+  }
+  return layout("Pull requests", `<p class="muted">Merged pull requests, newest first. Totals are on the <a href="/stats.md">stats page</a>.</p>
+${[...byMonth].map(([m, ps]) => `<h2>${monthName(m)}</h2>
+<ul class="plain">${ps.map((p) => `<li>${esc(p.title)} <span class="muted">· ${esc(p.project)}</span></li>`).join("")}</ul>`).join("\n")}`);
 }
 
 // ---------- markdown ----------
