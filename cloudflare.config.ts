@@ -9,14 +9,14 @@ export default defineConfig({
 			"zack.md",
 		],
 		assets: {
-			runWorkerFirst: ["/login", "/logout", "/review", "/review/*", "/work"],
+			runWorkerFirst: ["/review", "/review/*", "/work"],
 		},
 		env: {
 			WORK: bindings.kv(),
 			WORKLOG_REPO: bindings.text("nvsd/worklog"),
 			GITHUB_API: bindings.text("https://api.github.com"),
-			ADMIN_PASSWORD: bindings.secret(),
-			SESSION_SECRET: bindings.secret(),
+			ACCESS_TEAM_DOMAIN: bindings.secret(),
+			ACCESS_AUD: bindings.secret(),
 			GITHUB_TOKEN: bindings.secret(),
 		},
 	},

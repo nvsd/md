@@ -44,7 +44,6 @@ button.link { border: 0; background: none; color: inherit; padding: 0; text-deco
 button:disabled { opacity: 0.3; cursor: not-allowed; }
 .warn { color: #c2410c; font-size: 0.85rem; }
 .msg { font-size: 0.85rem; padding: 0.4rem 0.75rem; border-radius: 6px; background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.login { display: flex; gap: 0.5rem; align-items: end; flex-wrap: wrap; }
 input { font: inherit; padding: 0.35rem 0.5rem; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); background: transparent; color: inherit; display: block; margin-top: 0.25rem; }
 ul.plain { list-style: none; padding: 0; font-size: 0.85rem; }
 details summary { cursor: pointer; margin-top: 2rem; font-size: 0.9rem; }

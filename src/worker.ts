@@ -1,8 +1,8 @@
 // zack.md Worker. Static files come from public/; this handles:
-//   /login, /logout       password sign-in for the site owner
-//   /review               pending session cards from the private worklog repo,
-//                         with Approve and Reject (a bare-bones pull request)
-//   /work                 public page of approved cards
+//   /review   pending session cards from the private worklog repo, with
+//             Approve and Reject (a bare-bones pull request). Behind
+//             Cloudflare Access; the Worker also verifies the Access token.
+//   /work     public page of approved cards
 // Approved cards are copied into KV, so the public page never reads the
 // private repository.
 import { scanCard } from "../aggregator/privacy";
@@ -10,8 +10,8 @@ import { scanCard } from "../aggregator/privacy";
 interface Env {
   ASSETS: Fetcher;
   WORK: KVNamespace;
-  ADMIN_PASSWORD: string;
-  SESSION_SECRET: string;
+  ACCESS_TEAM_DOMAIN: string; // e.g. team.cloudflareaccess.com
+  ACCESS_AUD: string; // Application Audience tag of the Access app for /review
   GITHUB_TOKEN: string; // fine-grained, read-only Contents on the worklog repo
   WORKLOG_REPO?: string; // default nvsd/worklog
   GITHUB_API?: string; // default https://api.github.com (override for local testing)
@@ -24,8 +24,6 @@ type Card = {
 };
 type Decision = "approved" | "rejected";
 
-const COOKIE = "zmd_session";
-const SESSION_DAYS = 30;
 const APPROVED_KEY = "approved"; // one JSON array of approved cards, newest first
 
 export default {
@@ -33,11 +31,9 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
-      if (path === "/login") return req.method === "POST" ? login(req, env) : html(loginPage());
-      if (path === "/logout") return logout();
       if (path === "/work") return html(await workPage(env));
       if (path === "/review" || path.startsWith("/review/")) {
-        if (!(await signedIn(req, env))) return redirect("/login");
+        if (!(await accessVerified(req, env))) return new Response("Forbidden", { status: 403 });
         if (req.method === "POST") return decide(path, req, env);
         return html(await reviewPage(env, url.searchParams.get("msg")));
       }
@@ -49,41 +45,50 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-// ---------- auth ----------
+// ---------- auth: Cloudflare Access ----------
+// Access sits in front of /review and adds a signed JWT to each request.
+// Verifying it here means a misconfigured or removed Access app fails closed.
 
-async function hmac(secret: string, data: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
-  return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/[+/=]/g, (c) => ({ "+": "-", "/": "_", "=": "" })[c]!);
+type Jwk = JsonWebKey & { kid: string };
+let certs: { at: number; keys: Jwk[] } | undefined;
+
+function b64url(s: string): Uint8Array {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
 }
 
-// Compares via HMAC so timing does not leak how much of the input matched.
-async function safeEqual(secret: string, a: string, b: string): Promise<boolean> {
-  return (await hmac(secret, a)) === (await hmac(secret, b));
+async function accessKeys(team: string, refresh = false): Promise<Jwk[]> {
+  if (!refresh && certs && Date.now() - certs.at < 3600_000) return certs.keys;
+  const res = await fetch(`https://${team}/cdn-cgi/access/certs`);
+  if (!res.ok) throw new Error(`Access certs: ${res.status}`);
+  certs = { at: Date.now(), keys: ((await res.json()) as { keys: Jwk[] }).keys };
+  return certs.keys;
 }
 
-async function signedIn(req: Request, env: Env): Promise<boolean> {
-  const raw = req.headers.get("cookie")?.match(new RegExp(`${COOKIE}=([^;]+)`))?.[1];
-  if (!raw) return false;
-  const [exp, sig] = raw.split(".");
-  if (!exp || !sig || Number(exp) < Date.now()) return false;
-  return safeEqual(env.SESSION_SECRET, sig, await hmac(env.SESSION_SECRET, `owner:${exp}`));
-}
-
-async function login(req: Request, env: Env): Promise<Response> {
-  const form = await req.formData();
-  const password = String(form.get("password") ?? "");
-  if (!env.ADMIN_PASSWORD || !(await safeEqual(env.SESSION_SECRET, password, env.ADMIN_PASSWORD))) {
-    await new Promise((r) => setTimeout(r, 750));
-    return html(loginPage("Wrong password."), 401);
+async function accessVerified(req: Request, env: Env): Promise<boolean> {
+  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return false;
+  const token = req.headers.get("cf-access-jwt-assertion");
+  if (!token) return false;
+  const [h, p, sig] = token.split(".");
+  if (!h || !p || !sig) return false;
+  let header: { kid?: string; alg?: string }, claims: { aud?: string | string[]; iss?: string; exp?: number; nbf?: number };
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64url(h)));
+    claims = JSON.parse(new TextDecoder().decode(b64url(p)));
+  } catch {
+    return false;
   }
-  const exp = String(Date.now() + SESSION_DAYS * 864e5);
-  const value = `${exp}.${await hmac(env.SESSION_SECRET, `owner:${exp}`)}`;
-  return redirect("/review", `${COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}`);
-}
-
-function logout(): Response {
-  return redirect("/", `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`);
+  if (header.alg !== "RS256") return false;
+  let jwk = (await accessKeys(env.ACCESS_TEAM_DOMAIN)).find((k) => k.kid === header.kid);
+  if (!jwk) jwk = (await accessKeys(env.ACCESS_TEAM_DOMAIN, true)).find((k) => k.kid === header.kid);
+  if (!jwk) return false;
+  const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64url(sig), new TextEncoder().encode(`${h}.${p}`));
+  if (!ok) return false;
+  const now = Date.now() / 1000;
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  return aud.includes(env.ACCESS_AUD) && claims.iss === `https://${env.ACCESS_TEAM_DOMAIN}` &&
+    typeof claims.exp === "number" && claims.exp > now && (claims.nbf ?? 0) <= now + 60;
 }
 
 // ---------- private repo ----------
@@ -182,7 +187,7 @@ async function reviewPage(env: Env, msg: string | null): Promise<string> {
     .join("");
 
   return layout("Review", `
-<p class="muted"><a href="/work">Public page</a> · <a href="/logout">Sign out</a></p>
+<p class="muted"><a href="/work">Public page</a> · <a href="/cdn-cgi/access/logout">Sign out</a></p>
 ${msg ? `<p class="msg">${esc(msg)}</p>` : ""}
 <h2>Pending (${cards.length})</h2>
 ${pendingHtml}
@@ -250,13 +255,6 @@ function layout(title: string, body: string, noindex = false): string {
 </html>`;
 }
 
-function loginPage(error?: string): string {
-  return layout("Sign in", `${error ? `<p class="warn">${esc(error)}</p>` : ""}
-<form method="post" action="/login" class="login">
-  <label>Password <input type="password" name="password" autocomplete="current-password" required autofocus></label>
-  <button>Sign in</button>
-</form>`, true);
-}
 
 function monthName(ym: string): string {
   const [y, m] = ym.split("-").map(Number);
