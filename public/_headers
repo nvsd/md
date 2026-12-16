@@ -1,3 +1,8 @@
 /*.md
   Content-Type: text/plain; charset=utf-8
   X-Content-Type-Options: nosniff
+
+# Photo files carry a content hash in their names, so they never change.
+/img/*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff

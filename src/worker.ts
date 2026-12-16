@@ -330,7 +330,7 @@ async function prsPage(req: Request, env: Env): Promise<string> {
     const m = p.merged.slice(0, 7);
     byMonth.set(m, [...(byMonth.get(m) ?? []), p]);
   }
-  return layout("Pull requests", `<p class="muted">Merged pull requests, newest first. Totals are on the <a href="/stats.md">stats page</a>.</p>
+  return layout("Pull requests", `<p class="muted">Merged pull requests, newest first. Totals are on the <a href="/">homepage</a>.</p>
 ${[...byMonth].map(([m, ps]) => `<h2>${monthName(m)}</h2>
 <ul class="plain">${ps.map((p) => `<li>${esc(p.title)} <span class="muted">· ${esc(p.project)}</span></li>`).join("")}</ul>`).join("\n")}`);
 }
