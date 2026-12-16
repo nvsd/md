@@ -4,8 +4,7 @@ name: Commit stats
 # Needs a STATS_TOKEN secret: a classic token with the repo and read:org
 # scopes (authorized for single sign-on where an organization asks for it).
 # The script prints only totals, so these public logs never show a project name
-# or a title. Private pull request titles go to the private worklog repository
-# for review, never to this one.
+# or a title.
 on:
   schedule:
     - cron: "17 13 * * 1"
