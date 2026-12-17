@@ -1,15 +1,22 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, exports } from "cf/config";
 
 export default defineConfig({
 	worker: {
 		name: "md",
 		compatibilityDate: "2026-12-01",
+		// ctx.exports reaches the Visits Durable Object without a binding.
+		compatibilityFlags: ["enable_ctx_exports"],
 		entrypoint: "./src/worker.ts",
 		domains: [
 			"zack.md",
 		],
 		assets: {
-			runWorkerFirst: ["/review", "/review/*", "/work", "/*.md", "/*/*.md", "/*/*/*.md"],
+			// Notes are rendered, and pages get their visit counts. Pictures, the script, and the stylesheet skip the Worker.
+			runWorkerFirst: ["/*", "!/img/*", "!/js/*", "!/style.css", "!/favicon.svg", "!/files.json", "!/stats.json"],
+		},
+		exports: {
+			// Visit counts: one SQLite-backed Durable Object for the whole site.
+			Visits: exports.durableObject({ storage: "sqlite" }),
 		},
 		env: {
 			ASSETS: bindings.assets(),

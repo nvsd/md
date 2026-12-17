@@ -15,8 +15,6 @@
     "vite": "^8.4.4"
   },
   "dependencies": {
-    "@ui-sdk/core": "0.1.0-beta.25",
-    "@ui-sdk/web": "0.1.0-beta.25",
     "marked": "^18.4.2",
     "yaml": "^2.9.1"
   }

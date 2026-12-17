@@ -37,16 +37,18 @@ jobs:
         run: |
           if [ -z "$GITHUB_TOKEN" ]; then echo "Add the STATS_TOKEN secret first."; exit 1; fi
           bun scripts/commit-stats.mjs
+      - name: Put the totals in every page header
+        run: bun install --frozen-lockfile && bun run index
       - name: Commit the new numbers
         id: commit
         run: |
-          if [ -z "$(git status --porcelain -- public/stats.json public/index.html)" ]; then
+          if [ -z "$(git status --porcelain -- public src)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/stats.json public/index.html
+          git add public src
           git commit -m "Update commit stats"
           git push origin HEAD:main
           echo "changed=true" >> "$GITHUB_OUTPUT"

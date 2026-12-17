@@ -1,12 +1,13 @@
 [
   {
     "name": "startups",
-    "about": "Notes on founding, validating and growing a new company.",
+    "about": "Founding, validating and growing a new company.",
     "files": [
       {
         "title": "How PostHog got its first 1,000 users, step by step",
         "path": "startups/posthog-first-1000-users.md",
         "date": "2026-12-16",
+        "updated": "2026-12-16",
         "labels": [
           "breakdown",
           "go-to-market",
@@ -22,12 +23,13 @@
   },
   {
     "name": "product",
-    "about": "Notes on deciding what to build and for whom.",
+    "about": "Deciding what to build and for whom.",
     "files": [
       {
         "title": "Deep, not wide: a glossary for judging product features",
         "path": "product/deep-not-wide.md",
         "date": "2026-12-16",
+        "updated": "2026-12-16",
         "labels": [
           "reference",
           "onboarding",
@@ -46,6 +48,7 @@
         "title": "Glossary",
         "path": "agents/glossary.md",
         "date": "2026-12-16",
+        "updated": "2026-12-16",
         "labels": [],
         "backlinks": [
           {
@@ -62,6 +65,7 @@
         "title": "Principles",
         "path": "agents/principles.md",
         "date": "2026-12-16",
+        "updated": "2026-12-16",
         "labels": [],
         "backlinks": [
           {
@@ -78,6 +82,7 @@
         "title": "Taxonomy for zack.md notes",
         "path": "agents/taxonomy.md",
         "date": "2026-12-16",
+        "updated": "2026-12-16",
         "labels": [],
         "backlinks": []
       },
@@ -85,6 +90,7 @@
         "title": "Voice",
         "path": "agents/voice.md",
         "date": "2026-12-16",
+        "updated": "2026-12-16",
         "labels": [],
         "backlinks": [
           {
@@ -97,6 +103,7 @@
         "title": "Watch out for nerfing (sandbagging)",
         "path": "agents/nerfing.md",
         "date": "2026-12-16",
+        "updated": "2026-12-16",
         "labels": [],
         "backlinks": [
           {
@@ -119,6 +126,7 @@
         "title": "source-breakdown",
         "path": "skills/source-breakdown/SKILL.md",
         "date": "2026-12-16",
+        "updated": "2026-12-16",
         "labels": [],
         "backlinks": []
       }

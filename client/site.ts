@@ -1,7 +1,30 @@
-import "@ui-sdk/web/tree"
-import { createAgent, registerTools } from "@ui-sdk/web/agent"
+// The only script on zack.md. It does two things and draws nothing:
+//   - counts a visit when someone actually sees a note
+//   - offers the site's files to the browser's AI agent through WebMCP
+export {}
 
-type File = { title: string; path: string; date: string; labels: string[] }
+// ---------- visits ----------
+
+// A note counts once it's on screen. Pages loaded ahead of a click (the
+// speculation rules prerender on hover) wait until they're shown, so a hover
+// alone never counts. No cookies, no IDs: the count is the only thing kept.
+type PrerenderingDocument = Document & { prerendering?: boolean }
+
+function countVisit() {
+  navigator.sendBeacon("/visit", new Blob([location.pathname], { type: "text/plain" }))
+}
+
+if (location.pathname.endsWith(".md")) {
+  if ((document as PrerenderingDocument).prerendering) {
+    document.addEventListener("prerenderingchange", countVisit, { once: true })
+  } else {
+    countVisit()
+  }
+}
+
+// ---------- WebMCP ----------
+
+type File = { title: string; path: string; date: string; updated: string; labels: string[] }
 type Folder = { name: string; about: string; files: File[] }
 type Tool = {
   name: string
@@ -10,13 +33,7 @@ type Tool = {
   annotations?: Record<string, boolean>
   execute: (input: Record<string, unknown>) => Promise<unknown>
 }
-type ModelContext = { registerTool: (tool: Tool, options?: { signal?: AbortSignal }) => Promise<void> }
-
-const modelContext = (document as Document & { modelContext?: ModelContext }).modelContext
-
-// Everything here only reads, so the browser's agent needs no approval, except for anything marked for a person.
-const agent = createAgent()
-registerTools(agent, { allow: (step) => !step.confirm })
+type ModelContext = { registerTool: (tool: Tool) => unknown }
 
 let manifest: Promise<Folder[]> | undefined
 const files = () => (manifest ??= fetch("/files.json").then((res) => res.json() as Promise<Folder[]>))
@@ -25,7 +42,7 @@ const tools: Tool[] = [
   {
     name: "list_files",
     description:
-      "Lists every folder on zack.md and the files in it, newest first: notes filed by subject, agent rules like the writing voice, and skills. Each file has a title, a path to pass to read_file, a date, and labels.",
+      "Lists every folder on zack.md and the files in it, newest first: notes filed by subject, agent rules like the writing voice, and skills. Each file has a title, a path to pass to read_file, created and updated dates, and labels.",
     inputSchema: {
       type: "object",
       properties: { folder: { type: "string", description: "Only this folder, like startups. Leave out for all." } },
@@ -65,4 +82,10 @@ const tools: Tool[] = [
   },
 ]
 
-for (const tool of tools) modelContext?.registerTool(tool).catch(() => {})
+const modelContext = (navigator as Navigator & { modelContext?: ModelContext }).modelContext
+for (const tool of tools) {
+  // Throws, or rejects, if the tool is already registered, as after a page comes back from the back/forward cache.
+  try {
+    Promise.resolve(modelContext?.registerTool(tool)).catch(() => {})
+  } catch {}
+}

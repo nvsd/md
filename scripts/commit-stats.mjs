@@ -1,5 +1,5 @@
 // Counts every commit a GitHub account has made and writes the totals to
-// public/stats.json and as one line under the name on the homepage.
+// public/stats.json. `bun run index` then puts the totals in every page header.
 //
 // Usage: GITHUB_TOKEN=... bun scripts/commit-stats.mjs
 //
@@ -12,7 +12,7 @@
 // Privacy: only totals are written or printed. Project names, commit
 // messages, and code never leave this script, so its output is safe to
 // publish and its logs are safe to show in a public Actions run.
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const API = process.env.GITHUB_API || "https://api.github.com";
@@ -225,11 +225,5 @@ const n = (x) => x.toLocaleString("en-US");
 
 writeFileSync(join(OUT, "stats.json"), JSON.stringify(stats, null, 2) + "\n");
 
-// Totals under the name on the homepage, between the stats markers.
-const indexPath = join(OUT, "index.html");
-try {
-	const index = readFileSync(indexPath, "utf8");
-	const line = `<p class="meta">${n(commits)} commits · ${n(prTotals.merged)} pull requests merged · <span class="diff"><span class="add" title="lines added">+${n(additions)}</span> <span class="del" title="lines removed">−${n(deletions)}</span></span></p>`;
-	writeFileSync(indexPath, index.replace(/<!-- stats -->[\s\S]*?<!-- \/stats -->/, `<!-- stats -->${line}<!-- /stats -->`));
-} catch {}
+// The header on every page reads these totals when `bun run index` builds it.
 console.log(`Counted ${n(commits)} commits in ${n(projects)} projects (+${n(additions)} / -${n(deletions)}). Skipped ${skippedForks} forks, ${unreadable} unreadable, ${commitsOnly} without line counts.`);
