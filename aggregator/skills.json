@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "product-strategy",
+      "name": "Product & Strategy",
+      "description": "Deciding what to build, how to position it, and how it grows.",
+      "skills": [
+        "Product discovery",
+        "Competitive research",
+        "Go-to-market planning",
+        "Pricing & packaging",
+        "Growth & conversion",
+        "Backlog prioritization",
+        "Information architecture",
+        "Taxonomy design",
+        "Copywriting & messaging",
+        "Technical writing",
+        "Search optimization"
+      ]
+    },
+    {
+      "id": "design-frontend",
+      "name": "Design & Frontend",
+      "description": "Interfaces, visual craft, responsiveness, and client experience.",
+      "skills": [
+        "Design systems",
+        "Component architecture",
+        "Responsive & mobile UI",
+        "Accessibility",
+        "Visual & brand design",
+        "Interactive prototyping",
+        "Motion & shader graphics",
+        "Frontend performance",
+        "Desktop app UX"
+      ]
+    },
+    {
+      "id": "backend-architecture",
+      "name": "Backend & Architecture",
+      "description": "Systems design, data models, auth, real-time state, and integrations.",
+      "skills": [
+        "Systems architecture",
+        "API & RPC design",
+        "Real-time & multiplayer sync",
+        "Database & storage modeling",
+        "Authentication & authorization",
+        "Billing & ledger modeling",
+        "Push & desktop notifications",
+        "Third-party integrations",
+        "Phased migrations"
+      ]
+    },
+    {
+      "id": "ai-agents",
+      "name": "AI & Agents",
+      "description": "Designing, orchestrating, evaluating, and securing AI workflows.",
+      "skills": [
+        "Agent orchestration",
+        "Agent evaluation",
+        "Agent tool & MCP design",
+        "Agent skill authoring",
+        "Prompt & security defense"
+      ]
+    },
+    {
+      "id": "infra-ops",
+      "name": "Infrastructure & Ops",
+      "description": "Shipping, scaling, controlling costs, and keeping systems healthy.",
+      "skills": [
+        "CI/CD & release automation",
+        "Cloud & edge infrastructure",
+        "Cost optimization",
+        "Feature flags & rollouts",
+        "Monorepo & build tooling",
+        "Observability & incident response",
+        "Security & secrets management"
+      ]
+    },
+    {
+      "id": "quality-testing",
+      "name": "Quality & Testing",
+      "description": "Verifying behavior, catching regressions, and keeping codebases healthy.",
+      "skills": [
+        "End-to-end testing",
+        "Automated testing & verification",
+        "Visual QA",
+        "Bug & flaky test triage",
+        "Static analysis & code quality",
+        "Memory & performance profiling"
+      ]
+    }
+  ]
+}

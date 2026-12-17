@@ -3,7 +3,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import schema from "./card.schema.json";
+import skillsTaxonomy from "./skills.json";
 import { scanCard } from "./privacy";
+
+const ALLOWED_SKILLS = new Set(skillsTaxonomy.categories.flatMap((c) => c.skills));
 
 
 
@@ -64,6 +67,13 @@ function validateValue(val: unknown, rule: Prop, where: string, errs: string[]) 
 function validate(card: Record<string, unknown>): string[] {
   const errs: string[] = [];
   validateValue(card, schema as Prop, "", errs);
+  if (Array.isArray(card.skills)) {
+    card.skills.forEach((s, i) => {
+      if (typeof s === "string" && !ALLOWED_SKILLS.has(s)) {
+        errs.push(`skills[${i}] "${s}" is not in aggregator/skills.json`);
+      }
+    });
+  }
   return errs;
 }
 

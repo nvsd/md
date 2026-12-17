@@ -11,6 +11,7 @@
 // private repository.
 import { DurableObject } from "cloudflare:workers";
 import { scanCard } from "../aggregator/privacy";
+import skillsTaxonomy from "../aggregator/skills.json";
 import { renderMarkdown, wantsHtml } from "./markdown";
 import { SCRIPT, SPECULATION } from "./site.gen";
 
@@ -36,7 +37,8 @@ type CardSource = {
   tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
 };
 type Card = {
-  id: string; date: string; updated?: string; project: string; title: string; summary: string;
+  id: string; date: string; updated?: string; project: string; title: string;
+  problem?: string; result?: string; summary: string;
   kind: string; built: string[]; libraries: string[]; tools: string[]; skills: string[];
   languages: string[]; highlights: string[]; source?: CardSource;
 };
@@ -302,7 +304,7 @@ async function reviewPage(env: Env, msg: string | null): Promise<string> {
         const ref = paths.get(c.id)!;
         const hits = scanCard(c);
         return `<article class="card" data-id="${c.id}" data-label="${esc(`${c.date} · ${c.title}`)}">
-  ${cardBody(c)}
+  ${cardBody(c, true)}
   ${hits.length ? `<p class="warn">Looks private: ${esc(hits.join("; "))}</p>` : ""}
   <div class="actions">
     <form method="post" action="/review/${c.id}/approve" data-decide="approve">
@@ -477,13 +479,23 @@ async function workPage(env: Env): Promise<string> {
   const cards = await approved(env);
   if (!cards.length) return layout("Work", `<p class="muted">Nothing here yet.</p>`);
 
-  const count = (key: "libraries" | "tools" | "skills" | "languages") => {
-    const m = new Map<string, number>();
-    for (const c of cards) for (const x of c[key]) m.set(x, (m.get(x) ?? 0) + 1);
-    return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  };
-  const stack = (["languages", "libraries", "tools", "skills"] as const)
-    .map((k) => { const items = count(k); return items.length ? `<p><strong>${k}</strong> ${items.map(([n, c]) => `<span class="chip">${esc(n)}${c > 1 ? ` ×${c}` : ""}</span>`).join(" ")}</p>` : ""; })
+  const skillCounts = new Map<string, number>();
+  for (const c of cards) for (const s of c.skills) skillCounts.set(s, (skillCounts.get(s) ?? 0) + 1);
+
+  const grouped = skillsTaxonomy.categories
+    .map((cat) => {
+      const items = cat.skills
+        .map((s) => [s, skillCounts.get(s) ?? 0] as const)
+        .filter(([, n]) => n > 0)
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const total = items.reduce((sum, [, n]) => sum + n, 0);
+      return { name: cat.name, items, total };
+    })
+    .filter((g) => g.items.length > 0)
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+
+  const stack = grouped
+    .map((g) => `<p><strong>${esc(g.name)}</strong> ${g.items.map(([n, c]) => `<span class="chip">${esc(n)}${c > 1 ? ` ×${c}` : ""}</span>`).join(" ")}</p>`)
     .join("");
 
   const byMonth = new Map<string, Card[]>();
@@ -491,9 +503,9 @@ async function workPage(env: Env): Promise<string> {
     const m = c.date.slice(0, 7);
     byMonth.set(m, [...(byMonth.get(m) ?? []), c]);
   }
-  const timeline = [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c)}</article>`).join("\n")}`).join("\n");
+  const timeline = [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c, false)}</article>`).join("\n")}`).join("\n");
 
-  return layout("Work", `<p class="muted">What I've been building, distilled from my AI sessions.</p>
+  return layout("Work", `<p class="muted">Problems solved and outcomes shipped across my AI sessions.</p>
 <section class="stack">${stack}</section>
 ${timeline}`);
 }
@@ -583,18 +595,32 @@ function sourceLine(s?: CardSource): string {
   return parts.length ? `<p class="muted">${esc(parts.join(" · "))}</p>` : "";
 }
 
-function cardBody(c: Card): string {
-  const chips = [...c.languages, ...c.libraries, ...c.tools].map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
+function cardBody(c: Card, showBacking = false): string {
   const list = (xs: string[]) => (xs.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
   const header = [c.date, c.project, c.kind, c.source?.app].filter(Boolean).map((x) => esc(x!)).join(" · ");
+  const outcome = c.problem || c.result
+    ? `${c.problem ? `<p><strong>Problem</strong> ${esc(c.problem)}</p>` : ""}
+  ${c.result ? `<p><strong>Result</strong> ${esc(c.result)}</p>` : ""}`
+    : `<p>${esc(c.summary)}</p>`;
+  const skillChips = c.skills.length
+    ? `<p>${c.skills.map((x) => `<span class="chip">${esc(x)}</span>`).join(" ")}</p>`
+    : "";
+  let backing = "";
+  if (showBacking) {
+    const techChips = [...c.languages, ...c.libraries, ...c.tools].map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
+    backing = `<details><summary class="muted">Backing details</summary>
+    <p>${esc(c.summary)}</p>
+    ${list(c.built)}
+    ${c.highlights.length ? `<p class="muted">Highlights</p>${list(c.highlights)}` : ""}
+    ${techChips ? `<p>${techChips}</p>` : ""}
+  </details>`;
+  }
   return `<p class="muted">${header}</p>
   <h3>${esc(c.title)}</h3>
-  <p>${esc(c.summary)}</p>
-  ${list(c.built)}
-  ${c.highlights.length ? `<p class="muted">Highlights</p>${list(c.highlights)}` : ""}
-  ${c.skills.length ? `<p class="muted">Skills: ${c.skills.map(esc).join(", ")}</p>` : ""}
+  ${outcome}
+  ${skillChips}
   ${sourceLine(c.source)}
-  <p>${chips}</p>`;
+  ${backing}`;
 }
 
 function layout(title: string, body: string, noindex = false): string {
