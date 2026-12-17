@@ -262,7 +262,7 @@ button:disabled { opacity: .3; cursor: not-allowed; }
 ul.plain { list-style: none; padding: 0; font-size: .85rem; }
 .plainpage details summary { cursor: pointer; margin-top: 2rem; font-size: .9rem; }
 
-/* ---------- the summary card a file row shows on hover (client/site.ts adds it only where the browser can write one) ---------- */
+/* ---------- the card a file row shows on hover (client/site.ts adds it where there's a mouse) ---------- */
 
 .peek {
   position-anchor: --peek;
@@ -288,5 +288,5 @@ ul.plain { list-style: none; padding: 0; font-size: .85rem; }
 }
 .peek-title { font-weight: 600; text-wrap: balance; }
 .peek-text { color: var(--mu); text-wrap: pretty; }
-.peek-text:empty::before { content: "…"; }
+.peek-text:empty { display: none; }
 @media (prefers-reduced-motion: reduce) { .peek { transition: none; } }

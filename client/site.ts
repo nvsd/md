@@ -96,11 +96,12 @@ for (const tool of tools) {
 
 // ---------- summary on hover ----------
 
-// Hover a file row and, after a beat, a one-line summary of the note appears
-// under it. The browser's built-in model writes it on this machine, so nothing
-// is sent anywhere. Only where the model is already downloaded and there's a
-// mouse: everywhere else the rows stay exactly as they are, with no button and
-// no placeholder. A hover never starts the model's download.
+// Hover a file row and, after a beat, a card with the note's title and what
+// it's about appears under it. Where the browser has its own language model
+// downloaded, that model writes a one-line summary of the note on this
+// machine, so nothing is sent anywhere. Everywhere else the card shows the
+// note's own description. A hover never starts the model's download, which is
+// several gigabytes. Phones and other touch screens keep the plain rows.
 type Summarizer = {
   summarizeStreaming: (input: string, options?: { context?: string; signal?: AbortSignal }) => AsyncIterable<string>
 }
@@ -128,15 +129,22 @@ const SUMMARY: SummarizerOptions = {
 const DWELL = 500 // ms on a row before it counts as interest, the same delay browsers use for hover cards
 const MAX_INPUT = 12_000 // characters of the note to read; the start says what a note is about
 
-const summarizerApi = (globalThis as { Summarizer?: SummarizerStatic }).Summarizer
-const canHover = matchMedia("(hover: hover) and (pointer: fine)").matches
+// The card hangs off its row with anchor positioning. A browser without it would put the card in the middle of the page.
+const canPeek =
+  matchMedia("(hover: hover) and (pointer: fine)").matches &&
+  CSS.supports("position-area", "bottom") &&
+  document.querySelector("a.file") !== null
 
-if (summarizerApi && canHover && document.querySelector("a.file")) {
-  summarizerApi
-    .availability(SUMMARY)
-    .then((status) => (status === "available" ? summarizerApi.create(SUMMARY) : undefined))
-    .then((summarizer) => summarizer && peek(summarizer))
-    .catch(() => {})
+if (canPeek) peek(summarizer())
+
+// The on-device summarizer, if this browser has one ready. Resolves to undefined otherwise.
+async function summarizer() {
+  const api = (globalThis as { Summarizer?: SummarizerStatic }).Summarizer
+  try {
+    return api && (await api.availability(SUMMARY)) === "available" ? await api.create(SUMMARY) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 // Splits a note into its front matter's title and description, and its body.
@@ -146,7 +154,7 @@ function parseNote(raw: string) {
   return { title: field("title"), about: field("description"), body: match ? raw.slice(match[0].length) : raw }
 }
 
-function peek(summarizer: Summarizer) {
+function peek(ready: Promise<Summarizer | undefined>) {
   const card = document.createElement("div")
   card.className = "peek"
   card.id = "peek"
@@ -158,7 +166,8 @@ function peek(summarizer: Summarizer) {
   text.className = "peek-text"
   document.body.append(card)
 
-  const done = new Map<string, { title: string; summary: string }>()
+  const notes = new Map<string, Promise<{ title: string; about: string; body: string }>>()
+  const summaries = new Map<string, string>()
   let current: { link: HTMLAnchorElement; stop: AbortController } | undefined
 
   // The rows' title attribute would put the browser's own tooltip on top of the card, and the card shows the title anyway.
@@ -172,25 +181,40 @@ function peek(summarizer: Summarizer) {
     if (card.matches(":popover-open")) card.hidePopover()
   }
 
+  const load = (path: string) => {
+    let note = notes.get(path)
+    if (!note) {
+      note = fetch(`${path}?raw`).then((res) => (res.ok ? res.text() : Promise.reject(res.status))).then(parseNote)
+      note.catch(() => notes.delete(path))
+      notes.set(path, note)
+    }
+    return note
+  }
+
   const show = async (link: HTMLAnchorElement, stop: AbortController) => {
     const path = new URL(link.href).pathname
-    const cached = done.get(path)
-    const note = cached === undefined ? parseNote(await (await fetch(`${path}?raw`, { signal: stop.signal })).text()) : undefined
+    const note = await load(path)
     if (stop.signal.aborted) return
-    const title = cached?.title ?? (note?.title || path.split("/").pop() || "")
-    head.textContent = title
-    text.textContent = cached?.summary ?? ""
+    head.textContent = note.title || path.split("/").pop() || ""
+    text.textContent = summaries.get(path) ?? note.about
     link.style.setProperty("anchor-name", "--peek")
     link.setAttribute("aria-describedby", card.id)
     card.showPopover()
-    if (!note) return
+
+    const model = await ready
+    if (!model || summaries.has(path) || stop.signal.aborted) return
     let summary = ""
     const context = [note.title, note.about].filter(Boolean).join(". ")
-    for await (const chunk of summarizer.summarizeStreaming(note.body.slice(0, MAX_INPUT), { context, signal: stop.signal })) {
-      summary += chunk
-      text.textContent = summary
+    try {
+      for await (const chunk of model.summarizeStreaming(note.body.slice(0, MAX_INPUT), { context, signal: stop.signal })) {
+        summary += chunk
+        text.textContent = summary
+      }
+      if (summary) summaries.set(path, summary)
+    } catch {
+      // The model gave up or the pointer left. The note's own description is the next best thing.
+      if (!stop.signal.aborted) text.textContent = note.about
     }
-    done.set(path, { title, summary })
   }
 
   document.addEventListener("pointerover", (event) => {
