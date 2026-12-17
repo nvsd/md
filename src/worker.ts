@@ -4,10 +4,15 @@
 //             Cloudflare Access; the Worker also verifies the Access token.
 //   /work     public page of approved cards
 //   *.md      rendered as HTML for browsers; raw for everyone else (or ?raw)
+//   /visit    counts a visit to a note (sent by the page once it's seen)
+//   pages     the homepage, folder and label pages come from public/ with
+//             their visit counts filled in on the way out
 // Approved cards are copied into KV, so the public page never reads the
 // private repository.
+import { DurableObject } from "cloudflare:workers";
 import { scanCard } from "../aggregator/privacy";
 import { renderMarkdown, wantsHtml } from "./markdown";
+import { SCRIPT, SPECULATION } from "./site.gen";
 
 interface Env {
   ASSETS: Fetcher;
@@ -38,11 +43,77 @@ const MOVED: Record<string, string> = {
 
 
 
+// ---------- visits ----------
+// One count per file, kept in a single SQLite-backed Durable Object. No
+// cookies, no addresses, no visitor IDs: a path and a number, nothing else.
+
+export class Visits extends DurableObject {
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS visits (path TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+  }
+
+  add(path: string): void {
+    this.ctx.storage.sql.exec("INSERT INTO visits (path, n) VALUES (?, 1) ON CONFLICT (path) DO UPDATE SET n = n + 1", path);
+  }
+
+  counts(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const row of this.ctx.storage.sql.exec<{ path: string; n: number }>("SELECT path, n FROM visits")) out[row.path] = row.n;
+    return out;
+  }
+}
+
+type Exports = { Visits: DurableObjectNamespace<Visits> };
+const visitsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Visits.getByName("site");
+
+// The paths that can be counted: every file the site lists.
+async function listed(env: Env, origin: string): Promise<Set<string>> {
+  const res = await env.ASSETS.fetch(new Request(origin + "/files.json"));
+  if (!res.ok) return new Set();
+  const folders = (await res.json()) as { files: { path: string }[] }[];
+  return new Set(folders.flatMap((f) => f.files.map((file) => file.path)));
+}
+
+async function countVisit(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  const path = decodeURIComponent((await req.text()).trim()).replace(/^\/+/, "");
+  if (!(await listed(env, url.origin)).has(path)) return new Response(null, { status: 404 });
+  ctx.waitUntil(visitsOf(ctx).add(path));
+  return new Response(null, { status: 204 });
+}
+
+// Static pages carry empty <span data-visits="path"> cells. Fill them while
+// the page streams out, so the numbers arrive with the page and never pop in.
+// A key ending in / is a folder, and gets the sum of everything in it.
+async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  // Ask without the browser's validators: a 304 would keep yesterday's counts on screen.
+  const res = await env.ASSETS.fetch(new Request(url, { method: req.method, headers: { accept: req.headers.get("accept") ?? "*/*" } }));
+  if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) return res;
+  let counts: Record<string, number> | undefined;
+  try {
+    counts = await visitsOf(ctx).counts();
+  } catch (err) {
+    console.error("visit counts", err); // the page still loads, with the cells left empty
+  }
+  const out = new Response(res.body, res);
+  out.headers.delete("etag");
+  out.headers.set("cache-control", "no-cache");
+  if (!counts) return out;
+  const total = (key: string) => key.endsWith("/")
+    ? Object.entries(counts!).reduce((sum, [path, n]) => (path.startsWith(key) ? sum + n : sum), 0)
+    : counts![key] ?? 0;
+  return new HTMLRewriter()
+    .on("[data-visits]", { element: (el) => { el.setInnerContent(total(el.getAttribute("data-visits") ?? "").toLocaleString("en-US")); } })
+    .transform(out);
+}
+
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
+      if (path === "/visit") return countVisit(req, env, ctx, url);
       if (path === "/work") return html(await workPage(env));
       if (MOVED[path]) return new Response(null, { status: 301, headers: { location: MOVED[path] + url.search } });
       if (path === "/review" || path.startsWith("/review/")) {
@@ -51,6 +122,7 @@ export default {
         return html(await reviewPage(env, url.searchParams.get("msg")));
       }
       if (path.endsWith(".md")) return markdownPage(req, url, env);
+      if (req.method === "GET" || req.method === "HEAD") return withVisits(req, env, ctx, url);
       return env.ASSETS.fetch(req);
     } catch (err) {
       console.error(err);
@@ -255,7 +327,7 @@ async function markdownPage(req: Request, url: URL, env: Env): Promise<Response>
   const page = renderMarkdown(await res.text(), url.pathname);
   const body = `<article class="prose">${page.html}</article>
 ${await backlinks(env, url)}<p class="muted raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
-  return new Response(req.method === "HEAD" ? null : document(page.title, body, { description: page.description, crumb: crumb(url.pathname) }), {
+  return new Response(req.method === "HEAD" ? null : document(page.title, body, { description: page.description, crumb: crumb(url.pathname), note: true }), {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", vary: "Accept", "x-rendered": "markdown" },
   });
 }
@@ -278,9 +350,15 @@ async function backlinks(env: Env, url: URL): Promise<string> {
   }
 }
 
+// zack.md / startups / posthog-first-1000-users.md, each part a link but the last.
+const SEP = `<span class="sep">/</span>`;
 function crumb(path: string): string {
-  const dir = path.split("/").slice(1, -1)[0];
-  return `<a href="/">Zack Novosad</a>${dir ? ` / <a href="/${esc(dir)}/">${esc(dir)}</a>` : ""}`;
+  const parts = decodeURIComponent(path).split("/").filter(Boolean);
+  const file = parts.pop() ?? "";
+  // A skill's file sits one folder deeper, and that folder has no page of its own.
+  const [folder, ...rest] = parts;
+  return `<a href="/">zack.md</a>${SEP}${folder ? `<a href="/${esc(folder)}/">${esc(folder)}</a>${SEP}` : ""}${
+    rest.map((p) => `${esc(p)}${SEP}`).join("")}<span class="here" aria-current="page">${esc(file)}</span>`;
 }
 
 // ---------- html ----------
@@ -298,11 +376,15 @@ function cardBody(c: Card): string {
 }
 
 function layout(title: string, body: string, noindex = false): string {
-  return document(title, `<h1><a href="/">Zack Novosad</a> / ${esc(title.toLowerCase())}</h1>
-    ${body}`, { noindex, description: "What Zack Novosad has been building." });
+  return document(title, `<h1>${esc(title)}</h1>
+    ${body}`, {
+    noindex, description: "What Zack Novosad has been building.",
+    crumb: `<a href="/">zack.md</a>${SEP}<span class="here" aria-current="page">${esc(title.toLowerCase())}</span>${SEP}`,
+  });
 }
 
-function document(title: string, body: string, opts: { noindex?: boolean; description?: string; crumb?: string } = {}): string {
+
+function document(title: string, body: string, opts: { noindex?: boolean; description?: string; crumb: string; note?: boolean }): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -310,12 +392,14 @@ function document(title: string, body: string, opts: { noindex?: boolean; descri
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(title)} · Zack Novosad</title>
   ${opts.noindex ? `<meta name="robots" content="noindex">` : opts.description ? `<meta name="description" content="${esc(opts.description)}">` : ""}
+  <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  ${opts.noindex ? "" : `<script type="module" src="${SCRIPT}"></script>\n  ${SPECULATION}`}
 </head>
 <body>
-  <main>
-    ${opts.crumb ? `<nav class="crumb">${opts.crumb}</nav>` : ""}
+  <nav class="bar" aria-label="Breadcrumb"><span>${opts.crumb}</span><span class="links"><a href="https://x.com/zcknvsd" rel="me">X</a><a href="https://www.linkedin.com/in/zack-novosad/" rel="me">LinkedIn</a></span></nav>
+  <main class="${opts.note ? "note" : "plainpage"}">
     ${body}
   </main>
 </body>
