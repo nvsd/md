@@ -89,12 +89,40 @@ function* files(dir: string): Generator<string> {
 const dir = process.argv[2];
 if (!dir) { console.error("usage: bun aggregator/check.ts <cards_dir>"); process.exit(2); }
 
+const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+const seenId = new Map<string, string>();
+const seenStart = new Map<string, string>();
+const seenTitle = new Map<string, string>();
+
 let bad = 0, n = 0;
 for (const f of files(dir)) {
   n++;
   let card: Record<string, unknown>;
   try { card = JSON.parse(readFileSync(f, "utf8")); } catch { console.log(`${f}: invalid JSON`); bad++; continue; }
   const problems = [...validate(card), ...scanCard(card)];
+
+  if (typeof card.id === "string") {
+    const prev = seenId.get(card.id);
+    if (prev) problems.push(`duplicate id "${card.id}" (already in ${prev})`);
+    else seenId.set(card.id, f);
+  }
+
+  const src = card.source as Record<string, unknown> | undefined;
+  if (src && typeof src.app === "string" && typeof src.started_at === "string") {
+    const key = `${src.app}|${src.started_at}`;
+    const prev = seenStart.get(key);
+    if (prev) problems.push(`duplicate session start ${key} (already in ${prev})`);
+    else seenStart.set(key, f);
+  }
+
+  if (typeof card.date === "string" && typeof card.title === "string") {
+    const key = `${card.date}|${normTitle(card.title)}`;
+    const prev = seenTitle.get(key);
+    if (prev) problems.push(`duplicate title on ${card.date} (already in ${prev})`);
+    else seenTitle.set(key, f);
+  }
+
   if (problems.length) { bad++; console.log(`${f}:\n  ${problems.join("\n  ")}`); }
 }
 console.log(`${n} cards checked, ${bad} with problems`);

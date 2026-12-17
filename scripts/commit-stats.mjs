@@ -175,6 +175,7 @@ async function flushBatch(batch, wantSummary = false) {
 
 const prBuffer = [];
 const commitBuffer = [];
+const pruneBuffer = [];
 let totalPrsProcessed = 0;
 let totalDirectCommitsProcessed = 0;
 
@@ -196,11 +197,20 @@ async function queueCommit(record) {
   }
 }
 
+async function queuePruneSha(sha) {
+  pruneBuffer.push(sha);
+  if (pruneBuffer.length >= BATCH_SIZE) {
+    const pruneCommitShas = pruneBuffer.splice(0, pruneBuffer.length);
+    await flushBatch({ pruneCommitShas });
+  }
+}
+
 async function flushPending() {
-  if (prBuffer.length || commitBuffer.length) {
+  if (prBuffer.length || commitBuffer.length || pruneBuffer.length) {
     const prs = prBuffer.splice(0, prBuffer.length);
     const commits = commitBuffer.splice(0, commitBuffer.length);
-    await flushBatch({ prs, commits });
+    const pruneCommitShas = pruneBuffer.splice(0, pruneBuffer.length);
+    await flushBatch({ prs, commits, pruneCommitShas });
   }
 }
 
@@ -463,11 +473,14 @@ for (const repo of repos) {
         // Skip merge commits (2+ parents)
         if ((c.parents?.totalCount || 0) > 1) continue;
 
-        // Skip commits already counted via a merged PR authored by this user
+        // Skip commits already counted via a merged PR authored by this user (and prune any stray webhook row)
         const inOwnMergedPr = (c.associatedPullRequests?.nodes || []).some(
           (p) => p?.merged && p.author?.login?.toLowerCase() === login.toLowerCase(),
         );
-        if (inOwnMergedPr) continue;
+        if (inOwnMergedPr) {
+          await queuePruneSha(c.oid);
+          continue;
+        }
 
         let additions = Number(c.additions) || 0;
         let deletions = Number(c.deletions) || 0;

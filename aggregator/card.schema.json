@@ -28,6 +28,7 @@
       "required": ["app"],
       "properties": {
         "app": { "type": "string", "maxLength": 40 },
+        "surface": { "type": "string", "maxLength": 30 },
         "models": { "type": "array", "items": { "type": "string", "maxLength": 60 }, "maxItems": 10 },
         "started_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" },
         "ended_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" },
@@ -42,7 +43,8 @@
             "input": { "type": "integer", "minimum": 0 },
             "output": { "type": "integer", "minimum": 0 },
             "cache_read": { "type": "integer", "minimum": 0 },
-            "cache_write": { "type": "integer", "minimum": 0 }
+            "cache_write": { "type": "integer", "minimum": 0 },
+            "reasoning": { "type": "integer", "minimum": 0 }
           }
         }
       }
