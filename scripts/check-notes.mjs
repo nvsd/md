@@ -1,21 +1,32 @@
 // Checks every note against public/agents/taxonomy.md. A note lives in the
 // folder named for its domain label: public/<domain>/<slug>.md.
 // Usage: bun run check   (exits non-zero on any problem)
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { parse } from "yaml";
+import { splitFrontMatter } from "../src/shared.ts";
 
 const root = new URL("..", import.meta.url).pathname;
+const taxonomyPath = join(root, "public/agents/taxonomy.md");
+
+if (!existsSync(taxonomyPath)) {
+	console.log("No taxonomy.md found; skipping taxonomy check.");
+	process.exit(0);
+}
+
+const { meta: siteMeta } = splitFrontMatter(readFileSync(join(root, "site.md"), "utf8"));
+const siteHost = String(siteMeta.host ?? "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+if (!siteHost) throw new Error("site.md must define host");
+const siteOrigin = `https://${siteHost}`;
 
 function frontMatter(text, file) {
-	const m = text.match(/^---\n([\s\S]*?)\n---\n/);
-	if (!m) throw new Error(`${file}: no front matter`);
-	return parse(m[1]);
+	const { meta } = splitFrontMatter(text);
+	if (!Object.keys(meta).length) throw new Error(`${file}: no front matter`);
+	return meta;
 }
 
 // Facet values come from the tables under "### <facet>"; counts from the Rules table.
 function loadTaxonomy() {
-	const text = readFileSync(join(root, "public/agents/taxonomy.md"), "utf8");
+	const text = readFileSync(taxonomyPath, "utf8");
 	const version = frontMatter(text, "taxonomy.md").taxonomy_version;
 	const values = {};
 	let facet = null;
@@ -41,7 +52,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const tax = loadTaxonomy();
 const problems = [];
 const files = tax.values.domain.flatMap((d) => {
-	try { return readdirSync(join(root, "public", d)).filter((f) => f.endsWith(".md")).map((f) => `${d}/${f}`); }
+	try { return readdirSync(join(root, "public", d)).filter((f) => f.endsWith(".md") && f !== "index.md").map((f) => `${d}/${f}`); }
 	catch { return []; }
 });
 
@@ -58,7 +69,7 @@ for (const file of files) {
 	const domain = (fm.labels ?? []).find((l) => String(l).startsWith("domain/"))?.slice(7);
 	const want = `${domain}/${fm.slug}.md`;
 	if (fm.slug && domain && file !== want) err(`must be at public/${want}, the folder for its domain`);
-	if (fm.slug && domain && fm.canonical !== `https://zack.md/${want}`) err(`canonical must be https://zack.md/${want}`);
+	if (fm.slug && domain && fm.canonical !== `${siteOrigin}/${want}`) err(`canonical must be ${siteOrigin}/${want}`);
 	if (fm.taxonomy_version !== tax.version) err(`taxonomy_version is ${fm.taxonomy_version}, taxonomy is v${tax.version}`);
 	if (!["draft", "published"].includes(fm.status)) err(`status must be draft or published`);
 

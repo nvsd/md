@@ -1,341 +1,399 @@
-// Public read-only Streamable HTTP MCP server for zack.md (/mcp).
-// Exposes only public site data: published notes/skills/rules, live aggregated
-// GitHub stats from the Stats Durable Object, live visit counts from the Visits
-// Durable Object, and approved public session cards from WORK KV.
-
+// Stateless JSON-RPC 2.0 MCP endpoint.
+import { searchDocs, type SearchDoc } from "./search";
+import { normFolder, type ListedFolder, type SiteConfig } from "./shared";
 import type { StatsSummary } from "./stats";
 
-export interface PublicMcpContext {
-  origin: string;
-  fetchAsset: (path: string) => Promise<Response>;
-  getStats: () => Promise<StatsSummary>;
-  getVisits: () => Promise<Record<string, number>>;
-  getApprovedWork: () => Promise<Record<string, unknown>[]>;
-}
+type McpEnv = { ASSETS: Fetcher; WORK?: KVNamespace };
+export type McpHooks = {
+  getStats?: () => Promise<StatsSummary>;
+  getVisits?: () => Promise<Record<string, number>>;
+};
+type RpcId = string | number | null;
+type JsonRpcRequest = { jsonrpc?: unknown; id?: RpcId; method?: unknown; params?: Record<string, unknown> };
+type ToolProp = { type: "string"; description: string };
+type ToolHandler = (
+  id: RpcId, args: Record<string, unknown>, env: McpEnv, origin: string, site: SiteConfig, hooks: McpHooks,
+) => Promise<Response>;
 
-interface JsonRpcRequest {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
-}
-
-interface ListedFile {
-  title: string;
-  path: string;
-  date: string;
-  updated: string;
-  labels?: string[];
-  backlinks?: { title: string; path: string }[];
-}
-
-interface ListedFolder {
-  name: string;
-  about: string;
-  files: ListedFile[];
-}
-
-const PROTOCOL_VERSION = "2025-03-26";
-const SERVER_INFO = { name: "zack-md", version: "1.0.0" };
-
-const CORS_HEADERS = {
+const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
+const SUPPORTED_VERSIONS = new Set(["2025-03-26", "2025-06-18", "2024-11-05"]);
+const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "POST, GET, DELETE, OPTIONS",
-  "access-control-allow-headers": "content-type, accept, mcp-session-id, mcp-protocol-version",
+  "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+  "access-control-allow-headers": "content-type, accept, mcp-protocol-version, mcp-session-id",
 };
 
-const TOOLS = [
-  {
-    name: "list_files",
-    description:
-      "List every published folder and file on zack.md (notes, agent rules, skills) with titles, dates, labels, and backlinks.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        folder: { type: "string", description: "Optional folder name filter (e.g. startups, product, agents, skills)." },
-        label: { type: "string", description: "Optional label value filter." },
-      },
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  {
-    name: "read_file",
-    description: "Read the raw Markdown contents of a published file on zack.md by its path (from list_files).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: "Relative file path, e.g. startups/posthog-first-1000-users.md" },
-      },
-      required: ["path"],
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  {
-    name: "search_files",
-    description: "Search across all published Markdown files on zack.md for a keyword or phrase.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Case-insensitive text to search for." },
-      },
-      required: ["query"],
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  {
-    name: "get_stats",
-    description:
-      "Get live aggregated lifetime and yearly GitHub stats (commits, merged pull requests, filtered lines added/removed, projects, languages) from the Stats SQLite Durable Object.",
-    inputSchema: { type: "object", properties: {} },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  {
-    name: "get_visits",
-    description: "Get live page visit counts from the Visits SQLite Durable Object, optionally filtered by path or folder.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: "Optional file path or folder prefix (e.g. startups/ or startups/posthog-first-1000-users.md)." },
-      },
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  {
-    name: "list_work",
-    description: "List approved public work/session cards from zack.md, optionally filtered by skill, language, or month (YYYY-MM).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        skill: { type: "string", description: "Filter by skill tag (case-insensitive)." },
-        language: { type: "string", description: "Filter by programming language (case-insensitive)." },
-        month: { type: "string", description: "Filter by month prefix, e.g. 2026-12." },
-        limit: { type: "integer", description: "Maximum number of cards to return (default 50)." },
-      },
-    },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-];
+const tool = (
+  name: string, description: string, properties: Record<string, ToolProp> = {}, required?: string[], untrusted = false,
+) => ({
+  name,
+  description,
+  inputSchema: { type: "object", properties, ...(required ? { required } : {}) },
+  annotations: untrusted ? { readOnlyHint: true, untrustedContentHint: true } : { readOnlyHint: true },
+});
 
-async function loadManifest(ctx: PublicMcpContext): Promise<ListedFolder[]> {
-  const res = await ctx.fetchAsset("/files.json");
-  if (!res.ok) return [];
-  return (await res.json()) as ListedFolder[];
+function buildTools(env: McpEnv, site: SiteConfig, hooks: McpHooks) {
+  const list = [
+    tool(
+      "list_files",
+      `Lists every folder on ${site.host} and the files in it, newest first. Each file has a title, a path to pass to read_file, created and updated dates, and labels.`,
+      {
+        folder: { type: "string", description: "Only this folder, like notes. Leave out for all." },
+        label: { type: "string", description: "Optional label filter, like type:breakdown or topic:pricing." },
+      },
+    ),
+    tool(
+      "read_file",
+      `Returns a file from ${site.host} as raw Markdown, front matter included. Take the path from list_files.`,
+      { path: { type: "string", description: "Path like notes/example.md" } },
+      ["path"], true,
+    ),
+    tool(
+      "search_notes",
+      `Searches notes on ${site.host} by keyword and returns ranked matches with short snippets.`,
+      {
+        query: { type: "string", description: "Keywords to look for." },
+        folder: { type: "string", description: "Optional folder to search inside, like notes or agents." },
+      },
+      ["query"], true,
+    ),
+  ];
+  if (site.hasStats || hooks.getStats) {
+    list.push(tool("get_stats", "Returns lifetime GitHub totals: commits, lines added and removed, projects, and pull requests opened, merged, and reviewed, by year."));
+  }
+  if (hooks.getVisits) {
+    list.push(tool(
+      "get_visits",
+      `Returns live visit counts for ${site.host}, either all pages or filtered to a path or folder prefix.`,
+      { path: { type: "string", description: "Optional file path or folder prefix ending with '/'." } },
+    ));
+  }
+  if (env.WORK) {
+    list.push(tool(
+      "get_worklog",
+      `Queries approved worklog cards showing what ${site.name} has been building, with computed metrics (counts by project, kind, month, and tech stack) plus matching card metadata.`,
+      {
+        query: { type: "string", description: "Optional keywords to search across title, summary, takeaway, built items, highlights, and stack." },
+        project: { type: "string", description: "Optional project name filter (case-insensitive substring)." },
+        kind: { type: "string", description: "Optional card kind filter (e.g. feature, fix, refactor, infra)." },
+        tech: { type: "string", description: "Optional language, library, tool, or skill filter." },
+        since: { type: "string", description: "Optional start date (YYYY-MM-DD, inclusive)." },
+        until: { type: "string", description: "Optional end date (YYYY-MM-DD, inclusive)." },
+        limit: { type: "string", description: "Optional max number of cards to return (metrics still cover all matches)." },
+      },
+    ));
+  }
+  return list;
 }
 
-function ok(id: string | number | null | undefined, result: unknown): Response {
-  return new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, result }), {
-    status: 200,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...CORS_HEADERS },
+type WorkCard = {
+  id: string; date: string; updated?: string; domain?: string; project?: string; title: string;
+  takeaway?: string; problem?: string; result?: string; summary?: string;
+  kind: string; built?: string[]; libraries?: string[]; tools?: string[]; skills?: string[];
+  languages?: string[]; highlights?: string[];
+};
+
+function countBy(items: (string | undefined)[]): Record<string, number> {
+  const m = new Map<string, number>();
+  for (const x of items) if (x) m.set(x, (m.get(x) ?? 0) + 1);
+  return Object.fromEntries([...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
+}
+
+function queryWorklog(all: WorkCard[], args: Record<string, unknown>) {
+  const q = typeof args.query === "string" ? args.query.trim().slice(0, 200).toLowerCase() : "";
+  const project = typeof args.project === "string" ? args.project.trim().toLowerCase() : "";
+  const kind = typeof args.kind === "string" ? args.kind.trim().toLowerCase() : "";
+  const tech = typeof args.tech === "string" ? args.tech.trim().toLowerCase() : "";
+  const skill = typeof args.skill === "string" ? args.skill.trim().toLowerCase() : "";
+  const language = typeof args.language === "string" ? args.language.trim().toLowerCase() : "";
+  const month = typeof args.month === "string" ? args.month.trim() : "";
+  const since = typeof args.since === "string" ? args.since.trim() : "";
+  const until = typeof args.until === "string" ? args.until.trim() : "";
+  const rawLimit = typeof args.limit === "number" ? args.limit : Number(args.limit);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50;
+
+  const terms = q ? q.split(/\s+/).filter(Boolean).slice(0, 16) : [];
+  const matched = all.filter((c) => {
+    const proj = c.project ?? "";
+    const langs = c.languages ?? [];
+    const libs = c.libraries ?? [];
+    const tools = c.tools ?? [];
+    const skills = c.skills ?? [];
+    if (project && !proj.toLowerCase().includes(project)) return false;
+    if (kind && c.kind.toLowerCase() !== kind) return false;
+    if (month && !c.date.startsWith(month)) return false;
+    if (since && c.date < since) return false;
+    if (until && c.date > until) return false;
+    if (skill && !skills.some((s) => s.toLowerCase() === skill)) return false;
+    if (language && !langs.some((l) => l.toLowerCase() === language)) return false;
+    const stack = [...langs, ...libs, ...tools, ...skills];
+    if (tech && !stack.some((s) => s.toLowerCase().includes(tech))) return false;
+    if (terms.length) {
+      const hay = [
+        c.title, c.takeaway ?? "", c.problem ?? "", c.result ?? "", c.summary ?? "",
+        c.domain ?? "", proj, c.kind, ...(c.built ?? []), ...(c.highlights ?? []), ...stack,
+      ].join(" ").toLowerCase();
+      if (!terms.every((t) => hay.includes(t))) return false;
+    }
+    return true;
   });
+
+  const dates = matched.map((c) => c.date).filter(Boolean).sort();
+  return {
+    metrics: {
+      totalCards: all.length,
+      matchedCards: matched.length,
+      dateRange: dates.length ? { earliest: dates[0], latest: dates[dates.length - 1] } : null,
+      byProject: countBy(matched.map((c) => c.project)),
+      byKind: countBy(matched.map((c) => c.kind)),
+      byMonth: countBy(matched.map((c) => c.date.slice(0, 7))),
+      topLanguages: countBy(matched.flatMap((c) => c.languages ?? [])),
+      topLibraries: countBy(matched.flatMap((c) => c.libraries ?? [])),
+      topTools: countBy(matched.flatMap((c) => c.tools ?? [])),
+      topSkills: countBy(matched.flatMap((c) => c.skills ?? [])),
+    },
+    cards: matched.slice(0, limit),
+  };
 }
 
-function err(id: string | number | null | undefined, code: number, message: string, status = 200): Response {
-  return new Response(JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }), {
+function buildPrompts(site: SiteConfig) {
+  if (!site.hasVoice) return [];
+  return [{
+    name: "write-in-voice",
+    description: `Writing rules from ${site.host}: plain language, casual tone, outcomes, and evidence without jargon.`,
+    arguments: [],
+  }];
+}
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...CORS_HEADERS },
+    headers: { ...CORS_HEADERS, "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
+const rpcResult = (id: RpcId, result: unknown) => jsonResponse({ jsonrpc: "2.0", id, result });
+const rpcError = (id: RpcId, code: number, message: string, status = 200) =>
+  jsonResponse({ jsonrpc: "2.0", id, error: { code, message } }, status);
+const toolText = (text: string, isError = false) =>
+  isError ? { content: [{ type: "text", text }], isError: true } : { content: [{ type: "text", text }] };
+
+async function loadFiles(env: McpEnv, origin: string): Promise<ListedFolder[]> {
+  const res = await env.ASSETS.fetch(new Request(`${origin}/files.json`));
+  return res.ok ? ((await res.json()) as ListedFolder[]) : [];
 }
 
-function textResult(data: unknown, isError = false) {
-  const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
-  return { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) };
+async function readKnownFile(
+  env: McpEnv, origin: string, rawPath: string,
+): Promise<{ text: string } | { missing: string } | { status: number; path: string }> {
+  const wanted = rawPath.replace(/^\/+/, "");
+  const folders = await loadFiles(env, origin);
+  if (!folders.some((f) => f.files.some((file) => file.path === wanted))) return { missing: wanted };
+  const res = await env.ASSETS.fetch(new Request(`${origin}/${wanted}`));
+  return res.ok ? { text: await res.text() } : { status: res.status, path: wanted };
 }
 
-async function callTool(name: string, args: Record<string, unknown>, ctx: PublicMcpContext) {
-  switch (name) {
-    case "list_files": {
-      const folders = await loadManifest(ctx);
-      const folderFilter = typeof args.folder === "string" ? args.folder.replace(/^\/+|\/+$/g, "") : "";
-      const labelFilter = typeof args.label === "string" ? args.label.toLowerCase() : "";
-      let out = folderFilter ? folders.filter((f) => f.name === folderFilter) : folders;
-      if (labelFilter) {
-        out = out
-          .map((f) => ({
-            ...f,
-            files: f.files.filter((file) => (file.labels ?? []).some((l) => l.toLowerCase() === labelFilter)),
-          }))
-          .filter((f) => f.files.length > 0);
+async function loadStatsText(env: McpEnv, origin: string, hooks: McpHooks): Promise<string | null> {
+  if (hooks.getStats) {
+    try {
+      const summary = await hooks.getStats();
+      if (summary.coverage.prs > 0 || summary.coverage.directCommits > 0) {
+        return JSON.stringify(summary, null, 2);
       }
-      return textResult(out);
+    } catch {
+      // Fall back to static stats.json below.
     }
-
-    case "read_file": {
-      const path = String(args.path ?? "").replace(/^\/+/, "");
-      const folders = await loadManifest(ctx);
-      const known = folders.some((f) => f.files.some((file) => file.path === path));
-      if (!known) return textResult(`No published file at ${path}. Call list_files to see available paths.`, true);
-      const res = await ctx.fetchAsset(`/${path}`);
-      if (!res.ok) return textResult(`Failed to read ${path} (${res.status}).`, true);
-      return textResult(await res.text());
-    }
-
-    case "search_files": {
-      const query = String(args.query ?? "").trim().toLowerCase();
-      if (!query) return textResult("Provide a non-empty query string.", true);
-      const folders = await loadManifest(ctx);
-      const all = folders.flatMap((f) => f.files);
-      const matches: { path: string; title: string; snippets: string[] }[] = [];
-      for (const file of all) {
-        const res = await ctx.fetchAsset(`/${file.path}`);
-        if (!res.ok) continue;
-        const text = await res.text();
-        const lines = text.split("\n");
-        const hits: string[] = [];
-        for (const line of lines) {
-          if (line.toLowerCase().includes(query)) {
-            hits.push(line.trim().slice(0, 200));
-            if (hits.length >= 3) break;
-          }
-        }
-        if (hits.length || file.title.toLowerCase().includes(query)) {
-          matches.push({ path: file.path, title: file.title, snippets: hits });
-        }
-      }
-      return textResult(matches);
-    }
-
-    case "get_stats": {
-      const summary = await ctx.getStats();
-      // Fall back to static stats.json if the Durable Object ledger hasn't been backfilled yet.
-      if (summary.coverage.prs === 0 && summary.coverage.directCommits === 0) {
-        const res = await ctx.fetchAsset("/stats.json");
-        if (res.ok) return textResult(await res.json());
-      }
-      return textResult(summary);
-    }
-
-    case "get_visits": {
-      const counts = await ctx.getVisits();
-      const filter = typeof args.path === "string" ? args.path.replace(/^\/+/, "") : "";
-      if (!filter) {
-        const total = Object.values(counts).reduce((a, b) => a + b, 0);
-        return textResult({ total, counts });
-      }
-      if (filter.endsWith("/")) {
-        const matched = Object.fromEntries(Object.entries(counts).filter(([k]) => k.startsWith(filter)));
-        const total = Object.values(matched).reduce((a, b) => a + b, 0);
-        return textResult({ folder: filter, total, counts: matched });
-      }
-      return textResult({ path: filter, visits: counts[filter] ?? 0 });
-    }
-
-    case "list_work": {
-      let cards = await ctx.getApprovedWork();
-      const skill = typeof args.skill === "string" ? args.skill.toLowerCase() : "";
-      const language = typeof args.language === "string" ? args.language.toLowerCase() : "";
-      const month = typeof args.month === "string" ? args.month : "";
-      const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
-      if (skill) {
-        cards = cards.filter((c) => Array.isArray(c.skills) && c.skills.some((s) => String(s).toLowerCase() === skill));
-      }
-      if (language) {
-        cards = cards.filter(
-          (c) => Array.isArray(c.languages) && c.languages.some((l) => String(l).toLowerCase() === language),
-        );
-      }
-      if (month) {
-        cards = cards.filter((c) => typeof c.date === "string" && c.date.startsWith(month));
-      }
-      return textResult({ total: cards.length, cards: cards.slice(0, limit) });
-    }
-
-    default:
-      return textResult(`Unknown tool: ${name}`, true);
   }
+  const res = await env.ASSETS.fetch(new Request(`${origin}/stats.json`));
+  return res.ok ? await res.text() : null;
 }
 
-export async function handlePublicMcp(req: Request, ctx: PublicMcpContext): Promise<Response> {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
-  }
-  if (req.method === "DELETE") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+const TOOL_HANDLERS: Record<string, ToolHandler> = {
+  async list_files(id, args, env, origin) {
+    const folders = await loadFiles(env, origin);
+    const folder = typeof args.folder === "string" ? normFolder(args.folder) : "";
+    const label = typeof args.label === "string" ? args.label.trim().toLowerCase() : "";
+    let out = folder ? folders.filter((f) => f.name === folder) : folders;
+    if (label) {
+      out = out
+        .map((f) => ({ ...f, files: f.files.filter((file) => (file.labels ?? []).some((l) => l.toLowerCase() === label)) }))
+        .filter((f) => f.files.length > 0);
+    }
+    return rpcResult(id, toolText(JSON.stringify(out, null, 2)));
+  },
+  async read_file(id, args, env, origin) {
+    const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+    if (!rawPath) return rpcError(id, -32602, "Missing required argument: path.");
+    const file = await readKnownFile(env, origin, rawPath);
+    if ("missing" in file) return rpcResult(id, toolText(`No file at ${file.missing}. Call list_files to see available paths.`, true));
+    if ("status" in file) return rpcResult(id, toolText(`Couldn't read ${file.path} (${file.status}).`, true));
+    return rpcResult(id, toolText(file.text));
+  },
+  async search_notes(id, args, env, origin) {
+    const query = typeof args.query === "string" ? args.query.trim().slice(0, 200) : "";
+    if (!query) return rpcError(id, -32602, "Missing required argument: query.");
+    const folder = typeof args.folder === "string" ? args.folder : undefined;
+    const res = await env.ASSETS.fetch(new Request(`${origin}/search.json`));
+    if (!res.ok) return rpcResult(id, toolText("The search index isn't available yet.", true));
+    return rpcResult(id, toolText(JSON.stringify(searchDocs((await res.json()) as SearchDoc[], query, folder), null, 2)));
+  },
+  async get_stats(id, _args, env, origin, site, hooks) {
+    if (!site.hasStats && !hooks.getStats) return rpcError(id, -32602, "Unknown tool: get_stats");
+    const text = await loadStatsText(env, origin, hooks);
+    if (!text) return rpcResult(id, toolText("Stats haven't been counted yet.", true));
+    return rpcResult(id, toolText(text));
+  },
+  async get_visits(id, args, _env, _origin, _site, hooks) {
+    if (!hooks.getVisits) return rpcError(id, -32602, "Unknown tool: get_visits");
+    const counts = await hooks.getVisits();
+    const filter = typeof args.path === "string" ? args.path.replace(/^\/+/, "") : "";
+    if (!filter) {
+      const total = Object.values(counts).reduce((a, b) => a + b, 0);
+      return rpcResult(id, toolText(JSON.stringify({ total, counts }, null, 2)));
+    }
+    if (filter.endsWith("/")) {
+      const matched = Object.fromEntries(Object.entries(counts).filter(([k]) => k.startsWith(filter)));
+      const total = Object.values(matched).reduce((a, b) => a + b, 0);
+      return rpcResult(id, toolText(JSON.stringify({ folder: filter, total, counts: matched }, null, 2)));
+    }
+    return rpcResult(id, toolText(JSON.stringify({ path: filter, visits: counts[filter] ?? 0 }, null, 2)));
+  },
+  async get_worklog(id, args, env) {
+    if (!env.WORK) return rpcError(id, -32602, "Unknown tool: get_worklog");
+    const all = ((await env.WORK.get("approved", "json")) as WorkCard[] | null) ?? [];
+    return rpcResult(id, toolText(JSON.stringify(queryWorklog(all, args), null, 2)));
+  },
+};
+TOOL_HANDLERS.search_files = TOOL_HANDLERS.search_notes;
+TOOL_HANDLERS.list_work = TOOL_HANDLERS.get_worklog;
+
+async function handleToolCall(
+  id: RpcId, params: Record<string, unknown> | undefined, env: McpEnv, origin: string, site: SiteConfig, hooks: McpHooks,
+): Promise<Response> {
+  const name = typeof params?.name === "string" ? params.name : "";
+  if (!name) return rpcError(id, -32602, "Missing tool name.");
+  const handler = Object.hasOwn(TOOL_HANDLERS, name) ? TOOL_HANDLERS[name] : undefined;
+  if (!handler) return rpcError(id, -32602, `Unknown tool: ${name}`);
+  const args = params?.arguments && typeof params.arguments === "object"
+    ? (params.arguments as Record<string, unknown>) : {};
+  return handler(id, args, env, origin, site, hooks);
+}
+
+const MAX_MCP_BODY = 16_384;
+
+export async function handleMcp(
+  req: Request, env: McpEnv, url: URL, site: SiteConfig, hooks: McpHooks = {},
+): Promise<Response> {
+  const serverInfo = { name: site.host, version: "1.0.0" };
+  const capabilities = site.hasVoice ? { tools: {}, resources: {}, prompts: {} } : { tools: {}, resources: {} };
+  const tools = buildTools(env, site, hooks);
+  const prompts = buildPrompts(site);
+
+  if (req.method === "OPTIONS" || req.method === "DELETE") return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (req.method === "GET") {
+    return jsonResponse({
+      ...serverInfo,
+      protocolVersion: DEFAULT_PROTOCOL_VERSION,
+      endpoint: `${url.origin}${url.pathname}`,
+      serverCard: `${url.origin}/.well-known/mcp/server-card.json`,
+      transport: "streamable-http",
+      capabilities,
+      tools: tools.map((t) => t.name),
+      prompts: prompts.map((p) => p.name),
+    });
   }
   if (req.method !== "POST") {
-    return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST, DELETE, OPTIONS", ...CORS_HEADERS } });
+    return new Response(null, { status: 405, headers: { ...CORS_HEADERS, allow: "GET, POST, DELETE, OPTIONS" } });
   }
 
+  const declaredLen = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_MCP_BODY) {
+    return rpcError(null, -32600, "Request body too large.", 413);
+  }
   let body: JsonRpcRequest;
   try {
-    body = (await req.json()) as JsonRpcRequest;
+    const raw = await req.text();
+    if (raw.length > MAX_MCP_BODY) return rpcError(null, -32600, "Request body too large.", 413);
+    body = JSON.parse(raw) as JsonRpcRequest;
   } catch {
-    return err(null, -32700, "Parse error", 400);
+    return rpcError(null, -32700, "Parse error: request body must be valid JSON.", 400);
+  }
+  if (!body || typeof body !== "object" || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
+    return rpcError(null, -32600, "Invalid JSON-RPC 2.0 request.", 400);
   }
 
-  const { id, method, params = {} } = body;
-
-  // Notifications have no id and expect 202 Accepted with no body.
-  if (id === undefined && method?.startsWith("notifications/")) {
+  const { method, params } = body;
+  const hasId = body.id !== undefined;
+  const id = hasId ? (body.id ?? null) : null;
+  if (method === "notifications/initialized" || (!hasId && method.startsWith("notifications/"))) {
     return new Response(null, { status: 202, headers: CORS_HEADERS });
   }
 
   switch (method) {
-    case "initialize":
-      return ok(id, {
-        protocolVersion: PROTOCOL_VERSION,
-        capabilities: { tools: {}, resources: {} },
-        serverInfo: SERVER_INFO,
-      });
-
-    case "ping":
-      return ok(id, {});
-
-    case "tools/list":
-      return ok(id, { tools: TOOLS });
-
-    case "tools/call": {
-      const name = String(params.name ?? "");
-      const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
-      return ok(id, await callTool(name, args, ctx));
+    case "initialize": {
+      const requested = typeof params?.protocolVersion === "string" ? params.protocolVersion : "";
+      const protocolVersion = SUPPORTED_VERSIONS.has(requested) ? requested : DEFAULT_PROTOCOL_VERSION;
+      return rpcResult(id, { protocolVersion, serverInfo, capabilities });
     }
-
+    case "ping": return rpcResult(id, {});
+    case "tools/list": return rpcResult(id, { tools });
+    case "tools/call": return handleToolCall(id, params, env, url.origin, site, hooks);
     case "resources/list": {
-      const folders = await loadManifest(ctx);
-      const resources = [
-        { uri: "zack://stats", name: "GitHub Stats", mimeType: "application/json", description: "Live aggregated GitHub stats." },
-        { uri: "zack://visits", name: "Page Visits", mimeType: "application/json", description: "Live visit counts per file." },
-        { uri: "zack://files", name: "Files Manifest", mimeType: "application/json", description: "All published folders and files." },
-        { uri: "zack://work", name: "Approved Work Cards", mimeType: "application/json", description: "Approved public work session cards." },
-        ...folders.flatMap((f) =>
-          f.files.map((file) => ({
-            uri: `zack://file/${file.path}`,
-            name: file.title,
-            mimeType: "text/markdown",
-            description: `${f.name}/ · ${file.date}`,
-          })),
-        ),
-      ];
-      return ok(id, { resources });
+      const folders = await loadFiles(env, url.origin);
+      const resources = folders.flatMap((folder) =>
+        folder.files.map((file) => ({
+          uri: `md://${file.path}`, name: file.title, description: folder.about, mimeType: "text/markdown",
+        })),
+      );
+      if (site.hasStats || hooks.getStats) {
+        resources.push({ uri: "md://stats", name: "GitHub stats", description: "Live aggregated GitHub stats.", mimeType: "application/json" });
+      }
+      if (hooks.getVisits) {
+        resources.push({ uri: "md://visits", name: "Page visits", description: "Live visit counts per file.", mimeType: "application/json" });
+      }
+      if (env.WORK) {
+        resources.push({
+          uri: "md://worklog",
+          name: "Worklog",
+          description: `Approved worklog cards and metrics for ${site.name}.`,
+          mimeType: "application/json",
+        });
+      }
+      return rpcResult(id, { resources });
     }
-
     case "resources/read": {
-      const uri = String(params.uri ?? "");
-      if (uri === "zack://stats") {
-        const res = await callTool("get_stats", {}, ctx);
-        return ok(id, { contents: [{ uri, mimeType: "application/json", text: res.content[0]!.text }] });
+      const uri = typeof params?.uri === "string" ? params.uri.trim() : "";
+      if (uri === "md://stats" && (site.hasStats || hooks.getStats)) {
+        const text = await loadStatsText(env, url.origin, hooks);
+        if (!text) return rpcError(id, -32602, "Stats haven't been counted yet.");
+        return rpcResult(id, { contents: [{ uri, mimeType: "application/json", text }] });
       }
-      if (uri === "zack://visits") {
-        const res = await callTool("get_visits", {}, ctx);
-        return ok(id, { contents: [{ uri, mimeType: "application/json", text: res.content[0]!.text }] });
+      if (uri === "md://visits" && hooks.getVisits) {
+        const counts = await hooks.getVisits();
+        const total = Object.values(counts).reduce((a, b) => a + b, 0);
+        return rpcResult(id, { contents: [{ uri, mimeType: "application/json", text: JSON.stringify({ total, counts }, null, 2) }] });
       }
-      if (uri === "zack://files") {
-        const res = await callTool("list_files", {}, ctx);
-        return ok(id, { contents: [{ uri, mimeType: "application/json", text: res.content[0]!.text }] });
+      if (uri === "md://worklog" && env.WORK) {
+        const all = ((await env.WORK.get("approved", "json")) as WorkCard[] | null) ?? [];
+        return rpcResult(id, {
+          contents: [{ uri, mimeType: "application/json", text: JSON.stringify(queryWorklog(all, {}), null, 2) }],
+        });
       }
-      if (uri === "zack://work") {
-        const res = await callTool("list_work", { limit: 200 }, ctx);
-        return ok(id, { contents: [{ uri, mimeType: "application/json", text: res.content[0]!.text }] });
-      }
-      if (uri.startsWith("zack://file/")) {
-        const path = uri.slice("zack://file/".length);
-        const res = await callTool("read_file", { path }, ctx);
-        if (res.isError) return err(id, -32002, res.content[0]!.text);
-        return ok(id, { contents: [{ uri, mimeType: "text/markdown", text: res.content[0]!.text }] });
-      }
-      return err(id, -32002, `Unknown resource URI: ${uri}`);
+      if (!uri.startsWith("md://")) return rpcError(id, -32602, "Invalid resource URI. Expected md://<path>.");
+      const file = await readKnownFile(env, url.origin, uri.slice("md://".length));
+      if ("missing" in file) return rpcError(id, -32602, `No resource at ${uri}. Call resources/list for available URIs.`);
+      if ("status" in file) return rpcError(id, -32602, `Couldn't read ${uri} (${file.status}).`);
+      return rpcResult(id, { contents: [{ uri, mimeType: "text/markdown", text: file.text }] });
     }
-
-    default:
-      return err(id, -32601, `Method not found: ${method}`);
+    case "prompts/list": return rpcResult(id, { prompts });
+    case "prompts/get": {
+      const name = typeof params?.name === "string" ? params.name : "";
+      if (!site.hasVoice || name !== "write-in-voice") return rpcError(id, -32602, `Unknown prompt: ${name || "(missing)"}`);
+      const res = await env.ASSETS.fetch(new Request(`${url.origin}/agents/voice.md`));
+      if (!res.ok) return rpcError(id, -32602, `Couldn't load voice rules (${res.status}).`);
+      return rpcResult(id, {
+        description: prompts[0].description,
+        messages: [{ role: "user", content: { type: "text", text: `Follow these writing rules:\n\n${await res.text()}` } }],
+      });
+    }
+    default: return rpcError(id, -32601, `Method not found: ${method}`);
   }
 }

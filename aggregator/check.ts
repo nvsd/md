@@ -1,14 +1,12 @@
 // Validates session cards and blocks anything that looks personal.
 // Usage: bun aggregator/check.ts <cards_dir>   (exit 1 on any problem)
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import schema from "./card.schema.json";
 import skillsTaxonomy from "./skills.json";
 import { scanCard } from "./privacy";
 
 const ALLOWED_SKILLS = new Set(skillsTaxonomy.categories.flatMap((c) => c.skills));
-
-
 
 type Prop = {
   type?: string;
@@ -77,15 +75,6 @@ function validate(card: Record<string, unknown>): string[] {
   return errs;
 }
 
-
-function* files(dir: string): Generator<string> {
-  for (const f of readdirSync(dir)) {
-    const p = join(dir, f);
-    if (statSync(p).isDirectory()) yield* files(p);
-    else if (p.endsWith(".json")) yield p;
-  }
-}
-
 const dir = process.argv[2];
 if (!dir) { console.error("usage: bun aggregator/check.ts <cards_dir>"); process.exit(2); }
 
@@ -96,7 +85,9 @@ const seenStart = new Map<string, string>();
 const seenTitle = new Map<string, string>();
 
 let bad = 0, n = 0;
-for (const f of files(dir)) {
+for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+  if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+  const f = join(entry.parentPath, entry.name);
   n++;
   let card: Record<string, unknown>;
   try { card = JSON.parse(readFileSync(f, "utf8")); } catch { console.log(`${f}: invalid JSON`); bad++; continue; }

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>https://zack.md/</id>
+  <title>Zack Novosad</title>
+  <subtitle>Zack Novosad&#39;s personal site.</subtitle>
+  <link href="https://zack.md/" rel="alternate" type="text/html"/>
+  <link href="https://zack.md/feed.xml" rel="self" type="application/atom+xml"/>
+  <updated>2026-12-16T00:00:00Z</updated>
+  <author><name>Zack Novosad</name></author>
+  <entry>
+    <id>https://zack.md/product/deep-not-wide.md</id>
+    <title>Deep, not wide: a glossary for judging product features</title>
+    <link href="https://zack.md/product/deep-not-wide.md" rel="alternate"/>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary>What makes a feature deep instead of wide, the three moves that deepen it, three tests for a change, and the terms that go with them.</summary>
+  </entry>
+  <entry>
+    <id>https://zack.md/agents/glossary.md</id>
+    <title>Glossary</title>
+    <link href="https://zack.md/agents/glossary.md" rel="alternate"/>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary>Shared terms for code, reviews, tickets, and proofs, so everyone means the same thing.</summary>
+  </entry>
+  <entry>
+    <id>https://zack.md/startups/posthog-first-1000-users.md</id>
+    <title>How PostHog got its first 1,000 users, step by step</title>
+    <link href="https://zack.md/startups/posthog-first-1000-users.md" rel="alternate"/>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary>James Hawkins&#39;s account of taking PostHog from idea to 1,000 users in about four months, turned into 21 ordered steps and 8 lessons.</summary>
+  </entry>
+  <entry>
+    <id>https://zack.md/agents/principles.md</id>
+    <title>Principles</title>
+    <link href="https://zack.md/agents/principles.md" rel="alternate"/>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary>Principles for building products with people and AI agents. Use them anywhere.</summary>
+  </entry>
+  <entry>
+    <id>https://zack.md/skills/source-breakdown/SKILL.md</id>
+    <title>source-breakdown</title>
+    <link href="https://zack.md/skills/source-breakdown/SKILL.md" rel="alternate"/>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary>Turn an article, blog series, talk or other source into a step-by-step markdown note for zack.md, with strict front matter and labels from the zack.md taxonomy, a humanizer pass, and a link from the homepage. Use when asked to &quot;break down&quot;, &quot;turn into steps&quot; or &quot;make a zack.md note&quot; from a URL or document.</summary>
+  </entry>
+  <entry>
+    <id>https://zack.md/agents/taxonomy.md</id>
+    <title>Taxonomy for zack.md notes</title>
+    <link href="https://zack.md/agents/taxonomy.md" rel="alternate"/>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary>The closed set of labels every note on zack.md must use, and the rules for applying them.</summary>
+  </entry>
+  <entry>
+    <id>https://zack.md/agents/voice.md</id>
+    <title>Voice</title>
+    <link href="https://zack.md/agents/voice.md" rel="alternate"/>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary>How to write and talk, for people and AI agents. Use it anywhere.</summary>
+  </entry>
+  <entry>
+    <id>https://zack.md/agents/nerfing.md</id>
+    <title>Watch out for nerfing (sandbagging)</title>
+    <link href="https://zack.md/agents/nerfing.md" rel="alternate"/>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary>How features get quietly capped before anyone uses them, and how to stop agents from doing it.</summary>
+  </entry>
+</feed>

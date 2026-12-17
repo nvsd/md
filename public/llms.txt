@@ -1,0 +1,41 @@
+# Zack Novosad
+
+> Zack Novosad's personal site. Any .md address returns raw Markdown when you ask for `Accept: text/markdown`.
+
+## startups/
+
+Founding, validating and growing a new company.
+
+- [How PostHog got its first 1,000 users, step by step](https://zack.md/startups/posthog-first-1000-users.md)
+
+## product/
+
+Deciding what to build and for whom.
+
+- [Deep, not wide: a glossary for judging product features](https://zack.md/product/deep-not-wide.md)
+
+## agents/
+
+Rules for AI agents.
+
+- [Glossary](https://zack.md/agents/glossary.md)
+- [Principles](https://zack.md/agents/principles.md)
+- [Taxonomy for zack.md notes](https://zack.md/agents/taxonomy.md)
+- [Voice](https://zack.md/agents/voice.md)
+- [Watch out for nerfing (sandbagging)](https://zack.md/agents/nerfing.md)
+
+## skills/
+
+Instructions an agent can load to do one job well.
+
+- [source-breakdown](https://zack.md/skills/source-breakdown/SKILL.md)
+
+## Indexes
+
+- [All files](https://zack.md/files.json)
+- [Search index](https://zack.md/search.json)
+- [Site feed](https://zack.md/feed.xml)
+- [Agent skills](https://zack.md/.well-known/agent-skills/index.json)
+- [Skills list](https://zack.md/.well-known/skills/index.json)
+- [Remote tool server](https://zack.md/mcp)
+- [Server card](https://zack.md/.well-known/mcp/server-card.json)

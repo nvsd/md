@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "name": "source-breakdown",
+      "description": "Turn an article, blog series, talk or other source into a step-by-step markdown note for zack.md, with strict front matter and labels from the zack.md taxonomy, a humanizer pass, and a link from the homepage. Use when asked to \"break down\", \"turn into steps\" or \"make a zack.md note\" from a URL or document.",
+      "files": [
+        "SKILL.md"
+      ]
+    }
+  ]
+}

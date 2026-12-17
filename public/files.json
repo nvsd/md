@@ -42,7 +42,7 @@
   },
   {
     "name": "agents",
-    "about": "Rules for AI agents that write or work for Zack.",
+    "about": "Rules for AI agents.",
     "files": [
       {
         "title": "Glossary",
