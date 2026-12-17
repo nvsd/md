@@ -129,7 +129,7 @@ const INTRO = `<header class="intro">
       <div class="who">
         <h1>Zack Novosad</h1>
         ${statsLine}
-        <p class="building"><span>Building</span><a href="https://manyave.com"><span class="sw" aria-hidden="true"><i style="background:#6545a0"></i><i style="background:#272432"></i><i style="background:#f6f5f8"></i></span>ManyAve</a><a href="https://buildwithfriends.dev"><span class="sw" aria-hidden="true"><i style="background:oklch(0.549 0.228 294.32)"></i><i style="background:oklch(0.121 0.004 245.47)"></i><i style="background:oklch(0.97 0.003 264.54)"></i></span>BuildWithFriends</a></p>
+        <p class="building"><a href="https://manyave.com"><span class="sw" aria-hidden="true"><i style="background:#6545a0"></i><i style="background:#272432"></i><i style="background:#f6f5f8"></i></span>ManyAve</a><a href="https://buildwithfriends.dev"><span class="sw" aria-hidden="true"><i style="background:oklch(0.549 0.228 294.32)"></i><i style="background:oklch(0.121 0.004 245.47)"></i><i style="background:oklch(0.97 0.003 264.54)"></i></span>BuildWithFriends</a></p>
       </div>
     </header>`;
 

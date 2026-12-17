@@ -289,4 +289,26 @@ ul.plain { list-style: none; padding: 0; font-size: .85rem; }
 .peek-title { font-weight: 600; text-wrap: balance; }
 .peek-text { color: var(--mu); text-wrap: pretty; }
 .peek-text:empty { display: none; }
-@media (prefers-reduced-motion: reduce) { .peek { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .peek, .toast { transition: none; } }
+
+.toast[popover] {
+  position: fixed;
+  inset: auto 1.5rem 1.5rem auto;
+  margin: 0;
+  padding: .5rem .9rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--fg);
+  color: var(--bg);
+  font: inherit;
+  font-size: .85rem;
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity .18s, transform .18s, display .18s allow-discrete, overlay .18s allow-discrete;
+  @starting-style { opacity: 0; transform: translateY(6px); }
+  &:not(:popover-open) { opacity: 0; transform: translateY(6px); }
+}
+.toast.error { background: light-dark(#c2410c, #ea580c); color: #fff; border-color: transparent; }
+
+::view-transition-old(removing) { animation: card-out .18s ease forwards; }
+@keyframes card-out { to { opacity: 0; transform: scale(.98); } }
