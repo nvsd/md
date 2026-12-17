@@ -24,10 +24,21 @@ interface Env {
   GITHUB_API?: string; // default https://api.github.com (override for local testing)
 }
 
+type CardSource = {
+  app: string;
+  models?: string[];
+  started_at?: string;
+  ended_at?: string;
+  duration_seconds?: number;
+  active_seconds?: number;
+  turns?: number;
+  tool_calls?: number;
+  tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
+};
 type Card = {
   id: string; date: string; updated?: string; project: string; title: string; summary: string;
   kind: string; built: string[]; libraries: string[]; tools: string[]; skills: string[];
-  languages: string[]; highlights: string[];
+  languages: string[]; highlights: string[]; source?: CardSource;
 };
 type Decision = "approved" | "rejected";
 
@@ -118,7 +129,7 @@ export default {
       if (MOVED[path]) return new Response(null, { status: 301, headers: { location: MOVED[path] + url.search } });
       if (path === "/review" || path.startsWith("/review/")) {
         if (!(await accessVerified(req, env))) return new Response("Forbidden", { status: 403 });
-        if (req.method === "POST") return decide(path, req, env);
+        if (req.method === "POST") return await decide(path, url, req, env);
         return html(await reviewPage(env, url.searchParams.get("msg")));
       }
       if (path.endsWith(".md")) return markdownPage(req, url, env);
@@ -126,6 +137,9 @@ export default {
       return env.ASSETS.fetch(req);
     } catch (err) {
       console.error(err);
+      if (url.searchParams.has("json") || req.headers.get("accept")?.includes("application/json")) {
+        return Response.json({ ok: false, msg: err instanceof Error ? err.message : "Server error" }, { status: 500 });
+      }
       return html(layout("Error", `<p>Something went wrong. Check the Worker logs.</p>`), 500);
     }
   },
@@ -185,23 +199,37 @@ function gh(env: Env, path: string, accept = "application/vnd.github+json"): Pro
   });
 }
 
-async function cardPaths(env: Env): Promise<Map<string, string>> {
+type CardRef = { path: string; sha: string };
+
+async function cardPaths(env: Env): Promise<Map<string, CardRef>> {
   const res = await gh(env, "/git/trees/main?recursive=1");
   if (res.status === 404 || res.status === 409) return new Map(); // missing or empty repo
   if (!res.ok) throw new Error(`GitHub tree: ${res.status}`);
-  const { tree } = (await res.json()) as { tree: { path: string; type: string }[] };
-  const out = new Map<string, string>();
+  const { tree } = (await res.json()) as { tree: { path: string; type: string; sha: string }[] };
+  const out = new Map<string, CardRef>();
   for (const t of tree) {
     const m = t.type === "blob" && t.path.match(/^cards\/\d{4}-\d{2}-\d{2}\/([0-9a-f]{12})\.json$/);
-    if (m) out.set(m[1], t.path);
+    if (m) out.set(m[1], { path: t.path, sha: t.sha });
   }
   return out;
 }
 
-async function readCard(env: Env, path: string): Promise<Card> {
+async function readCard(env: Env, path: string, sha?: string): Promise<Card> {
+  const cache = typeof caches !== "undefined" ? caches.default : undefined;
+  const cacheKey = sha && /^[0-9a-f]{40}$/.test(sha) ? new Request(`https://card-cache.internal/${sha}`) : undefined;
+  if (cache && cacheKey) {
+    const hit = await cache.match(cacheKey);
+    if (hit) return (await hit.json()) as Card;
+  }
   const res = await gh(env, `/contents/${path}?ref=main`, "application/vnd.github.raw+json");
   if (!res.ok) throw new Error(`GitHub file: ${res.status}`);
-  return (await res.json()) as Card;
+  const text = await res.text();
+  if (cache && cacheKey) {
+    await cache.put(cacheKey, new Response(text, {
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=31536000, immutable" },
+    }));
+  }
+  return JSON.parse(text) as Card;
 }
 
 // ---------- review ----------
@@ -221,64 +249,227 @@ async function approved(env: Env): Promise<Card[]> {
   return (await env.WORK.get<Card[]>(APPROVED_KEY, "json")) ?? [];
 }
 
-async function decide(path: string, req: Request, env: Env): Promise<Response> {
+async function decide(path: string, url: URL, req: Request, env: Env): Promise<Response> {
   const m = path.match(/^\/review\/([0-9a-f]{12})\/(approve|reject|undo)$/);
   if (!m) return new Response("Not found", { status: 404 });
   const [, id, action] = m;
+  const wantsJson = url.searchParams.has("json") || (req.headers.get("accept")?.includes("application/json") ?? false);
+  const respond = (msg: string, ok = true, status = 200) =>
+    wantsJson
+      ? new Response(JSON.stringify({ ok, id, action, msg }), {
+          status,
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+        })
+      : redirect(`/review?msg=${encodeURIComponent(msg)}`);
+
   let list = await approved(env);
 
   if (action === "undo") {
     await env.WORK.put(APPROVED_KEY, JSON.stringify(list.filter((c) => c.id !== id)));
     await env.WORK.delete(`d:${id}`);
-    return redirect("/review?msg=Moved+back+to+pending");
+    return respond("Moved back to pending");
   }
 
   if (action === "approve") {
-    const p = (await cardPaths(env)).get(id);
-    if (!p) return redirect("/review?msg=Card+not+found");
-    const card = await readCard(env, p);
+    const form = await req.formData().catch(() => null);
+    const formPath = form?.get("path");
+    const formSha = form?.get("sha");
+    let ref: CardRef | undefined;
+    if (typeof formPath === "string" && new RegExp(`^cards/\\d{4}-\\d{2}-\\d{2}/${id}\\.json$`).test(formPath)) {
+      ref = { path: formPath, sha: typeof formSha === "string" ? formSha : "" };
+    } else {
+      ref = (await cardPaths(env)).get(id);
+    }
+    if (!ref) return respond("Card not found", false, 404);
+    const card = await readCard(env, ref.path, ref.sha);
     const hits = scanCard(card);
-    if (hits.length) return redirect(`/review?msg=${encodeURIComponent(`Not approved, looks private: ${hits[0]}`)}`);
+    if (hits.length) return respond(`Not approved, looks private: ${hits[0]}`, false, 422);
     list = [card, ...list.filter((c) => c.id !== id)].sort((a, b) => b.date.localeCompare(a.date));
     await env.WORK.put(APPROVED_KEY, JSON.stringify(list));
   }
   await env.WORK.put(`d:${id}`, "", { metadata: { d: action === "approve" ? "approved" : "rejected" } });
-  return redirect(`/review?msg=${action === "approve" ? "Approved" : "Rejected"}`);
+  return respond(action === "approve" ? "Approved" : "Rejected");
 }
 
 async function reviewPage(env: Env, msg: string | null): Promise<string> {
   const [paths, done, live] = await Promise.all([cardPaths(env), decisions(env), approved(env)]);
   const pending = [...paths].filter(([id]) => !done.has(id));
-  const cards = await Promise.all(pending.map(([, p]) => readCard(env, p)));
+  const cards = await Promise.all(pending.map(([, ref]) => readCard(env, ref.path, ref.sha)));
   cards.sort((a, b) => b.date.localeCompare(a.date));
 
   const pendingHtml = cards.length
     ? cards.map((c) => {
+        const ref = paths.get(c.id)!;
         const hits = scanCard(c);
-        return `<article class="card">
+        return `<article class="card" data-id="${c.id}" data-label="${esc(`${c.date} · ${c.title}`)}">
   ${cardBody(c)}
   ${hits.length ? `<p class="warn">Looks private: ${esc(hits.join("; "))}</p>` : ""}
   <div class="actions">
-    <form method="post" action="/review/${c.id}/approve"><button ${hits.length ? "disabled" : ""}>Approve</button></form>
-    <form method="post" action="/review/${c.id}/reject"><button class="secondary">Reject</button></form>
+    <form method="post" action="/review/${c.id}/approve" data-decide="approve">
+      <input type="hidden" name="path" value="${esc(ref.path)}">
+      <input type="hidden" name="sha" value="${esc(ref.sha)}">
+      <button ${hits.length ? "disabled" : ""}>Approve</button>
+    </form>
+    <form method="post" action="/review/${c.id}/reject" data-decide="reject">
+      <button class="secondary">Reject</button>
+    </form>
   </div>
 </article>`;
       }).join("\n")
-    : `<p class="muted">Nothing waiting.</p>`;
+    : `<p class="muted" id="empty-msg">Nothing waiting.</p>`;
 
   const rejected = [...done].filter(([, d]) => d === "rejected").map(([id]) => id);
   const decidedHtml = [...live.map((c) => ({ id: c.id, label: `${c.date} · ${c.title}`, state: "approved" })),
     ...rejected.map((id) => ({ id, label: id, state: "rejected" }))]
-    .map((d) => `<li><span class="muted">${d.state}</span> ${esc(d.label)} <form method="post" action="/review/${d.id}/undo" class="inline"><button class="link">undo</button></form></li>`)
+    .map((d) => `<li data-id="${d.id}"><span class="muted">${d.state}</span> ${esc(d.label)} <form method="post" action="/review/${d.id}/undo" class="inline" data-decide="undo"><button class="link">undo</button></form></li>`)
     .join("");
 
   return layout("Review", `
 <p class="muted"><a href="/work">Public page</a> · <a href="/cdn-cgi/access/logout">Sign out</a></p>
 ${msg ? `<p class="msg">${esc(msg)}</p>` : ""}
-<h2>Pending (${cards.length})</h2>
-${pendingHtml}
-${decidedHtml ? `<details><summary>Decided (${live.length + rejected.length})</summary><ul class="plain">${decidedHtml}</ul></details>` : ""}`, true);
+<h2>Pending (<span id="pending-count">${cards.length}</span>)</h2>
+<div id="pending-list">${pendingHtml}</div>
+<details id="decided-details"${decidedHtml ? "" : " hidden"}><summary>Decided (<span id="decided-count">${live.length + rejected.length}</span>)</summary><ul id="decided-list" class="plain">${decidedHtml}</ul></details>
+<div id="toast" popover="manual" class="toast" role="status" aria-live="polite"></div>
+<script>${REVIEW_SCRIPT}</script>`, true);
 }
+
+const REVIEW_SCRIPT = `(() => {
+  const pendingList = document.getElementById("pending-list");
+  const pendingCount = document.getElementById("pending-count");
+  const decidedDetails = document.getElementById("decided-details");
+  const decidedCount = document.getElementById("decided-count");
+  const decidedList = document.getElementById("decided-list");
+  const toast = document.getElementById("toast");
+  const removedCards = new Map();
+  let queue = Promise.resolve();
+  let toastTimer;
+
+  const notify = (text, isError = false) => {
+    toast.textContent = text;
+    toast.classList.toggle("error", isError);
+    if (!toast.matches(":popover-open")) toast.showPopover();
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.hidePopover(), isError ? 4500 : 2200);
+  };
+
+  const transition = (fn) =>
+    document.startViewTransition ? document.startViewTransition(fn) : fn();
+
+  const syncCounts = () => {
+    const p = pendingList.querySelectorAll("article.card").length;
+    const d = decidedList.querySelectorAll("li").length;
+    pendingCount.textContent = p;
+    decidedCount.textContent = d;
+    decidedDetails.hidden = d === 0;
+    const empty = document.getElementById("empty-msg");
+    if (p === 0 && !empty) {
+      const el = document.createElement("p");
+      el.id = "empty-msg";
+      el.className = "muted";
+      el.textContent = "Nothing waiting.";
+      pendingList.append(el);
+    } else if (p > 0 && empty) {
+      empty.remove();
+    }
+  };
+
+  const makeDecidedRow = (id, state, label) => {
+    const li = document.createElement("li");
+    li.dataset.id = id;
+    const s = document.createElement("span");
+    s.className = "muted";
+    s.textContent = state;
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = "/review/" + id + "/undo";
+    form.className = "inline";
+    form.dataset.decide = "undo";
+    const btn = document.createElement("button");
+    btn.className = "link";
+    btn.textContent = "undo";
+    form.append(btn);
+    li.append(s, " " + label + " ", form);
+    return li;
+  };
+
+  document.addEventListener("submit", (e) => {
+    const form = e.target.closest("form[data-decide]");
+    if (!form) return;
+    e.preventDefault();
+
+    const action = form.dataset.decide;
+    const body = new URLSearchParams(new FormData(form));
+    const url = form.action + "?json=1";
+    document.querySelector(".msg")?.remove();
+
+    if (action === "approve" || action === "reject") {
+      const card = form.closest("article.card");
+      const id = card.dataset.id;
+      const label = action === "approve" ? card.dataset.label : id;
+      const nextSibling = card.nextElementSibling;
+      const row = makeDecidedRow(id, action === "approve" ? "approved" : "rejected", label);
+      removedCards.set(id, { card, nextSibling });
+
+      card.style.viewTransitionName = "removing";
+      transition(() => {
+        card.remove();
+        decidedList.prepend(row);
+        syncCounts();
+      });
+      notify(action === "approve" ? "Approved" : "Rejected");
+
+      queue = queue.then(async () => {
+        try {
+          const res = await fetch(url, { method: "POST", body, headers: { accept: "application/json" }, keepalive: true });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.ok) throw new Error(data?.msg || "Request failed (" + res.status + ")");
+        } catch (err) {
+          card.style.viewTransitionName = "";
+          transition(() => {
+            row.remove();
+            nextSibling?.isConnected ? pendingList.insertBefore(card, nextSibling) : pendingList.prepend(card);
+            syncCounts();
+          });
+          notify(err.message || "Failed — restored card", true);
+        }
+      });
+    } else if (action === "undo") {
+      const li = form.closest("li");
+      const id = li.dataset.id;
+      const nextLi = li.nextElementSibling;
+      const saved = removedCards.get(id);
+
+      transition(() => {
+        li.remove();
+        if (saved) {
+          saved.card.style.viewTransitionName = "";
+          saved.nextSibling?.isConnected
+            ? pendingList.insertBefore(saved.card, saved.nextSibling)
+            : pendingList.prepend(saved.card);
+        }
+        syncCounts();
+      });
+      notify("Moved back to pending");
+
+      queue = queue.then(async () => {
+        try {
+          const res = await fetch(url, { method: "POST", headers: { accept: "application/json" }, keepalive: true });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.ok) throw new Error(data?.msg || "Undo failed (" + res.status + ")");
+          if (!saved) location.reload();
+        } catch (err) {
+          transition(() => {
+            saved?.card.remove();
+            nextLi?.isConnected ? decidedList.insertBefore(li, nextLi) : decidedList.prepend(li);
+            syncCounts();
+          });
+          notify(err.message || "Undo failed", true);
+        }
+      });
+    }
+  });
+})();`;
 
 // ---------- public ----------
 
@@ -302,7 +493,7 @@ async function workPage(env: Env): Promise<string> {
   }
   const timeline = [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c)}</article>`).join("\n")}`).join("\n");
 
-  return layout("Work", `<p class="muted">What I've been building, distilled from my sessions with Claude.</p>
+  return layout("Work", `<p class="muted">What I've been building, distilled from my AI sessions.</p>
 <section class="stack">${stack}</section>
 ${timeline}`);
 }
@@ -363,15 +554,46 @@ function crumb(path: string): string {
 
 // ---------- html ----------
 
+function formatDuration(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem ? `${h}h ${rem}m` : `${h}h`;
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
+
+function sourceLine(s?: CardSource): string {
+  if (!s) return "";
+  const parts: string[] = [];
+  if (s.models?.length) parts.push(s.models.join(", "));
+  const secs = s.active_seconds ?? s.duration_seconds;
+  if (secs !== undefined) parts.push(`${formatDuration(secs)}${s.active_seconds !== undefined ? " active" : ""}`);
+  if (s.turns) parts.push(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`);
+  if (s.tokens) {
+    const total = (s.tokens.input ?? 0) + (s.tokens.output ?? 0) + (s.tokens.cache_read ?? 0) + (s.tokens.cache_write ?? 0);
+    if (total > 0) parts.push(`${formatTokens(total)} tokens`);
+  }
+  return parts.length ? `<p class="muted">${esc(parts.join(" · "))}</p>` : "";
+}
+
 function cardBody(c: Card): string {
   const chips = [...c.languages, ...c.libraries, ...c.tools].map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
   const list = (xs: string[]) => (xs.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
-  return `<p class="muted">${esc(c.date)} · ${esc(c.project)} · ${esc(c.kind)}</p>
+  const header = [c.date, c.project, c.kind, c.source?.app].filter(Boolean).map((x) => esc(x!)).join(" · ");
+  return `<p class="muted">${header}</p>
   <h3>${esc(c.title)}</h3>
   <p>${esc(c.summary)}</p>
   ${list(c.built)}
   ${c.highlights.length ? `<p class="muted">Highlights</p>${list(c.highlights)}` : ""}
   ${c.skills.length ? `<p class="muted">Skills: ${c.skills.map(esc).join(", ")}</p>` : ""}
+  ${sourceLine(c.source)}
   <p>${chips}</p>`;
 }
 
