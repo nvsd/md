@@ -14,6 +14,9 @@ import { scanCard } from "../aggregator/privacy";
 import skillsTaxonomy from "../aggregator/skills.json";
 import { renderMarkdown, wantsHtml } from "./markdown";
 import { SCRIPT, SPECULATION } from "./site.gen";
+import { Stats, type DirectCommitRecord, type IngestBatch, type PrRecord } from "./stats";
+
+export { Stats };
 
 interface Env {
   ASSETS: Fetcher;
@@ -23,6 +26,8 @@ interface Env {
   GITHUB_TOKEN: string; // fine-grained, read-only Contents on the worklog repo
   WORKLOG_REPO?: string; // default nvsd/worklog
   GITHUB_API?: string; // default https://api.github.com (override for local testing)
+  STATS_INGEST_SECRET?: string; // bearer token for /api/stats/cursor and /api/stats/ingest
+  GITHUB_WEBHOOK_SECRET?: string; // HMAC secret for /api/stats/webhook
 }
 
 type CardSource = {
@@ -77,8 +82,12 @@ export class Visits extends DurableObject {
   }
 }
 
-type Exports = { Visits: DurableObjectNamespace<Visits> };
+type Exports = {
+  Visits: DurableObjectNamespace<Visits>;
+  Stats: DurableObjectNamespace<Stats>;
+};
 const visitsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Visits.getByName("site");
+const statsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Stats.getByName("site");
 
 // The paths that can be counted: every file the site lists.
 async function listed(env: Env, origin: string): Promise<Set<string>> {
@@ -127,6 +136,10 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
       if (path === "/visit") return countVisit(req, env, ctx, url);
+      if (path === "/api/stats/summary") return statsSummary(req, ctx);
+      if (path === "/api/stats/cursor") return statsCursor(req, env, ctx);
+      if (path === "/api/stats/ingest") return statsIngest(req, env, ctx, url);
+      if (path === "/api/stats/webhook") return statsWebhook(req, env, ctx);
       if (path === "/work") return html(await workPage(env));
       if (MOVED[path]) return new Response(null, { status: 301, headers: { location: MOVED[path] + url.search } });
       if (path === "/review" || path.startsWith("/review/")) {
@@ -146,6 +159,141 @@ export default {
     }
   },
 } satisfies ExportedHandler<Env>;
+
+// ---------- stats ledger ----------
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) diff |= ab[i]! ^ bb[i]!;
+  return diff === 0;
+}
+
+function bearerAuthorized(req: Request, secret?: string): Response | null {
+  if (!secret) return Response.json({ ok: false, msg: "STATS_INGEST_SECRET is not configured" }, { status: 503 });
+  const auth = req.headers.get("authorization") ?? "";
+  if (!auth.startsWith("Bearer ") || !constantTimeEqual(auth.slice(7), secret)) {
+    return Response.json({ ok: false, msg: "Unauthorized" }, { status: 401 });
+  }
+  return null;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function verifyGithubSignature(body: string, signature: string | null, secret: string): Promise<boolean> {
+  if (!signature?.startsWith("sha256=")) return false;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  const expected = "sha256=" + [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return constantTimeEqual(signature, expected);
+}
+
+async function statsSummary(req: Request, ctx: ExecutionContext): Promise<Response> {
+  if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+  const summary = await statsOf(ctx).summary();
+  return Response.json(summary, { headers: { "cache-control": "public, max-age=60" } });
+}
+
+async function statsCursor(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+  const denied = bearerAuthorized(req, env.STATS_INGEST_SECRET);
+  if (denied) return denied;
+  return Response.json(await statsOf(ctx).cursor(), { headers: { "cache-control": "no-store" } });
+}
+
+async function statsIngest(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  const denied = bearerAuthorized(req, env.STATS_INGEST_SECRET);
+  if (denied) return denied;
+  const batch = (await req.json()) as IngestBatch;
+  const stub = statsOf(ctx);
+  const result = await stub.ingest(batch);
+  if (url.searchParams.has("summary")) {
+    return Response.json({ ok: true, ...result, summary: await stub.summary() }, { headers: { "cache-control": "no-store" } });
+  }
+  return Response.json({ ok: true, ...result }, { headers: { "cache-control": "no-store" } });
+}
+
+async function statsWebhook(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  if (!env.GITHUB_WEBHOOK_SECRET) {
+    return Response.json({ ok: false, msg: "GITHUB_WEBHOOK_SECRET is not configured" }, { status: 503 });
+  }
+  const raw = await req.text();
+  if (!(await verifyGithubSignature(raw, req.headers.get("x-hub-signature-256"), env.GITHUB_WEBHOOK_SECRET))) {
+    return Response.json({ ok: false, msg: "Invalid signature" }, { status: 401 });
+  }
+
+  const event = req.headers.get("x-github-event") ?? "";
+  if (event === "ping") return Response.json({ ok: true, event: "ping" });
+
+  const ownerLogin = (env.WORKLOG_REPO ?? "nvsd/worklog").split("/")[0]!.toLowerCase();
+  const payload = JSON.parse(raw) as Record<string, any>;
+  const repoFull: string | undefined = payload.repository?.full_name;
+  if (!repoFull) return Response.json({ ok: true, ignored: true });
+  const repoHash = (await sha256Hex(repoFull.toLowerCase())).slice(0, 16);
+  const language: string | null = payload.repository?.language ?? null;
+
+  if (event === "pull_request" && payload.action === "closed" && payload.pull_request?.merged) {
+    const pr = payload.pull_request;
+    if (String(pr.user?.login ?? "").toLowerCase() !== ownerLogin) {
+      return Response.json({ ok: true, ignored: "other-author" });
+    }
+    const record: PrRecord = {
+      id: String(pr.node_id || `${repoHash}#${pr.number}`),
+      repoHash,
+      mergedAt: String(pr.merged_at || new Date().toISOString()),
+      commits: Number(pr.commits) || 1,
+      additions: Number(pr.additions) || 0,
+      deletions: Number(pr.deletions) || 0,
+      language,
+      source: "webhook",
+    };
+    const result = await statsOf(ctx).ingest({ prs: [record] });
+    return Response.json({ ok: true, event, ...result });
+  }
+
+  if (event === "push" && Array.isArray(payload.commits)) {
+    const defaultBranch = payload.repository?.default_branch;
+    if (defaultBranch && payload.ref !== `refs/heads/${defaultBranch}`) {
+      return Response.json({ ok: true, ignored: "non-default-branch" });
+    }
+    const commits: DirectCommitRecord[] = [];
+    for (const c of payload.commits) {
+      if (!c?.id || c.distinct === false) continue;
+      if (String(c.author?.username ?? "").toLowerCase() !== ownerLogin) continue;
+      const msg = String(c.message ?? "");
+      // Skip merge/squash commits that belong to a PR (the pull_request event and cursor sync count those).
+      if (/^Merge (pull request #\d+|branch )/.test(msg) || /\(#\d+\)\s*$/.test(msg.split("\n")[0] ?? "")) continue;
+      commits.push({
+        sha: String(c.id),
+        repoHash,
+        committedAt: String(c.timestamp || new Date().toISOString()),
+        additions: 0,
+        deletions: 0,
+        language,
+        source: "webhook",
+      });
+    }
+    if (!commits.length) return Response.json({ ok: true, ignored: "no-matching-commits" });
+    const result = await statsOf(ctx).ingest({ commits });
+    return Response.json({ ok: true, event, ...result });
+  }
+
+  return Response.json({ ok: true, ignored: event });
+}
 
 // ---------- auth: Cloudflare Access ----------
 // Access sits in front of /review and adds a signed JWT to each request.

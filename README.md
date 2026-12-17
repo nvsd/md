@@ -9,7 +9,12 @@ bun run deploy  # cf deploy
 
 ## Commit stats
 
-`public/stats.json` holds lifetime commit and pull request totals, and `bun run index` puts them in the header on every page. Until they've been counted the header has no stats line. The Commit stats workflow recounts them every Monday with the `STATS_TOKEN` secret, a classic GitHub token with the `repo` and `read:org` scopes. To count by hand, run `GITHUB_TOKEN=... bun run stats`. Only totals are written, never project names or titles.
+Lifetime commit, pull request, and noise-filtered line-count records live in a SQLite-backed Durable Object (`Stats` in `src/stats.ts`), keyed by PR ID and commit SHA so history is never lost if a repository is deleted or rewritten. `scripts/commit-stats.mjs` backfills once via GitHub GraphQL (counting pre-squash PR commits plus direct default-branch commits, excluding lockfiles and generated files), stores a cursor, and syncs only deltas on each daily run before writing the aggregated totals to `public/stats.json` for `bun run index`.
+
+- Required secrets: `STATS_TOKEN` (GitHub token with `repo`, `read:org`, `read:user`, `user:email`) in GitHub Actions, and `STATS_INGEST_SECRET` in both the Worker and GitHub Actions.
+- Optional live webhooks: set `GITHUB_WEBHOOK_SECRET` on the Worker and point a GitHub App webhook (`pull_request`, `push`) at `https://zack.md/api/stats/webhook`.
+- Run a manual backfill: `GITHUB_TOKEN=... STATS_INGEST_SECRET=... bun run stats:backfill`.
+- Only hashed repo IDs, timestamps, language names, and numeric totals are stored; repo names and titles never enter the ledger or logs.
 
 ## Labels
 

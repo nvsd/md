@@ -17,6 +17,8 @@ export default defineConfig({
 		exports: {
 			// Visit counts: one SQLite-backed Durable Object for the whole site.
 			Visits: exports.durableObject({ storage: "sqlite" }),
+			// Commit/PR ledger: append-only SQLite Durable Object with cursor state.
+			Stats: exports.durableObject({ storage: "sqlite" }),
 		},
 		env: {
 			ASSETS: bindings.assets(),
@@ -26,6 +28,8 @@ export default defineConfig({
 			ACCESS_TEAM_DOMAIN: bindings.secret(),
 			ACCESS_AUD: bindings.secret(),
 			GITHUB_TOKEN: bindings.secret(),
+			STATS_INGEST_SECRET: bindings.secret(),
+			GITHUB_WEBHOOK_SECRET: bindings.secret(),
 		},
 	},
 });
