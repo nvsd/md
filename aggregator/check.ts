@@ -109,10 +109,10 @@ for (const f of files(dir)) {
   }
 
   const src = card.source as Record<string, unknown> | undefined;
-  if (src && typeof src.app === "string" && typeof src.started_at === "string") {
-    const key = `${src.app}|${src.started_at}`;
+  if (src && typeof src.app === "string" && typeof src.started_at === "string" && typeof src.ended_at === "string") {
+    const key = `${src.app}|${src.started_at}|${src.ended_at}`;
     const prev = seenStart.get(key);
-    if (prev) problems.push(`duplicate session start ${key} (already in ${prev})`);
+    if (prev) problems.push(`duplicate session window ${key} (already in ${prev})`);
     else seenStart.set(key, f);
   }
 
