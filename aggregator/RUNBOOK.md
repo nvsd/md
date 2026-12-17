@@ -85,10 +85,17 @@ session id filled in:
 >   summary 400, each `built` item 120, each highlight 160; see the schema
 >   for the rest.
 > - Include `source` metadata when available: `app` (e.g. "Claude Code",
->   "Antigravity"), `models` (human-readable model names used),
+>   "Antigravity", "Codex"), `surface` (e.g. "cli", "desktop", "web",
+>   "vscode", "ios"), `models` (human-readable model names used),
 >   `started_at` and `ended_at` (ISO 8601 UTC), `duration_seconds`,
 >   `active_seconds`, `turns`, `tool_calls`, and `tokens` (`input`,
->   `output`, `cache_read`, `cache_write`).
+>   `output`, `cache_read`, `cache_write`, `reasoning`).
+> - One source of truth per platform to prevent repeats: Antigravity uses
+>   `gemini:<id>`, Claude Code uses its remote `session_...` id, Codex uses
+>   `codex:<id>`, and web exports use `chatgpt:<id>`. Never ingest the same
+>   platform from two different ID sources. `aggregator/check.ts` also
+>   blocks duplicate card IDs, duplicate `(source.app, source.started_at)`
+>   timestamps, and duplicate titles on the same date.
 > - Return only the JSON.
 
 ## 4. Check and write

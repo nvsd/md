@@ -40,6 +40,7 @@ export interface PrExtras {
 export interface IngestBatch {
   prs?: PrRecord[];
   commits?: DirectCommitRecord[];
+  pruneCommitShas?: string[];
   cursor?: string;
   backfillComplete?: boolean;
   prExtras?: PrExtras;
@@ -250,6 +251,13 @@ export class Stats extends DurableObject {
             c.sha,
           );
         }
+      }
+    }
+
+    if (batch.pruneCommitShas?.length) {
+      for (const sha of batch.pruneCommitShas) {
+        if (!sha) continue;
+        this.ctx.storage.sql.exec("DELETE FROM commits WHERE sha = ?", sha);
       }
     }
 

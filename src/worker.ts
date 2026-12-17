@@ -33,6 +33,7 @@ interface Env {
 
 type CardSource = {
   app: string;
+  surface?: string;
   models?: string[];
   started_at?: string;
   ended_at?: string;
@@ -40,7 +41,7 @@ type CardSource = {
   active_seconds?: number;
   turns?: number;
   tool_calls?: number;
-  tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
+  tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number; reasoning?: number };
 };
 type Card = {
   id: string; date: string; updated?: string; domain?: string; project?: string; title: string;
@@ -283,9 +284,16 @@ async function statsWebhook(req: Request, env: Env, ctx: ExecutionContext): Prom
   }
 
   if (event === "push" && Array.isArray(payload.commits)) {
+    if (payload.repository?.fork) {
+      return Response.json({ ok: true, ignored: "fork" });
+    }
     const defaultBranch = payload.repository?.default_branch;
     if (defaultBranch && payload.ref !== `refs/heads/${defaultBranch}`) {
       return Response.json({ ok: true, ignored: "non-default-branch" });
+    }
+    // If this push is a PR merge commit, the pull_request webhook already counts all of its commits.
+    if (payload.commits.some((c: any) => /^Merge pull request #\d+/.test(String(c?.message ?? "")))) {
+      return Response.json({ ok: true, ignored: "pr-merge-push" });
     }
     const commits: DirectCommitRecord[] = [];
     for (const c of payload.commits) {
