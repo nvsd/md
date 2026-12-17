@@ -49,7 +49,9 @@ async function gh(path, { allow202 = false } = {}) {
 		}
 		if (res.status >= 500 && attempt < 3) { await sleep(2000 * (attempt + 1)); continue; }
 		if (!res.ok) return { status: res.status };
-		return { status: res.status, body: await res.json(), link: res.headers.get("link") || "" };
+		// An empty project answers 204 with no body, so only parse a body that's there.
+		const text = await res.text();
+		return { status: res.status, body: text ? JSON.parse(text) : null, link: res.headers.get("link") || "" };
 	}
 }
 
