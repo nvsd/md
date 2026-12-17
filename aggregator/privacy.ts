@@ -15,19 +15,30 @@ export const BLOCK: [string, RegExp][] = [
   ["session id", /session_[A-Za-z0-9]+/],
 ];
 
-const SKIP = new Set(["id", "date", "updated"]);
+const SKIP = new Set(["id", "date", "updated", "started_at", "ended_at"]);
+
+function scanValue(path: string, val: unknown, hits: string[]) {
+  if (typeof val === "string") {
+    for (const [name, re] of BLOCK) {
+      const m = val.match(re);
+      if (m) hits.push(`${path}: ${name} ("${m[0].slice(0, 40)}")`);
+    }
+    return;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) scanValue(path, item, hits);
+    return;
+  }
+  if (val && typeof val === "object") {
+    for (const [k, v] of Object.entries(val)) {
+      if (SKIP.has(k)) continue;
+      scanValue(path ? `${path}.${k}` : k, v, hits);
+    }
+  }
+}
 
 export function scanCard(card: Record<string, unknown>): string[] {
   const hits: string[] = [];
-  for (const [k, v] of Object.entries(card)) {
-    if (SKIP.has(k)) continue;
-    for (const s of Array.isArray(v) ? v : [v]) {
-      if (typeof s !== "string") continue;
-      for (const [name, re] of BLOCK) {
-        const m = s.match(re);
-        if (m) hits.push(`${k}: ${name} ("${m[0].slice(0, 40)}")`);
-      }
-    }
-  }
+  scanValue("", card, hits);
   return hits;
 }

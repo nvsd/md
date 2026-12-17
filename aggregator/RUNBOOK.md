@@ -77,6 +77,11 @@ session id filled in:
 >   `aggregator/vocabulary.json` when one fits.
 > - Length limits: title 90 chars, summary 400 (2-3 sentences), each
 >   `built` item 120, each highlight 160; see the schema for the rest.
+> - Include `source` metadata when available: `app` (e.g. "Claude Code",
+>   "Antigravity"), `models` (human-readable model names used),
+>   `started_at` and `ended_at` (ISO 8601 UTC), `duration_seconds`,
+>   `active_seconds`, `turns`, `tool_calls`, and `tokens` (`input`,
+>   `output`, `cache_read`, `cache_write`).
 > - Return only the JSON.
 
 ## 4. Check and write

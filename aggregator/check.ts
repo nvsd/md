@@ -7,29 +7,63 @@ import { scanCard } from "./privacy";
 
 
 
-type Prop = { type?: string; enum?: string[]; pattern?: string; maxLength?: number; maxItems?: number; items?: Prop };
+type Prop = {
+  type?: string;
+  enum?: string[];
+  pattern?: string;
+  maxLength?: number;
+  maxItems?: number;
+  minimum?: number;
+  items?: Prop;
+  required?: string[];
+  properties?: Record<string, Prop>;
+  additionalProperties?: boolean;
+};
+
+function validateValue(val: unknown, rule: Prop, where: string, errs: string[]) {
+  if (rule.type === "object") {
+    if (!val || typeof val !== "object" || Array.isArray(val)) {
+      errs.push(`${where} not an object`);
+      return;
+    }
+    const obj = val as Record<string, unknown>;
+    const props = rule.properties ?? {};
+    for (const k of rule.required ?? []) {
+      if (!(k in obj)) errs.push(`missing ${where ? `${where}.` : ""}${k}`);
+    }
+    for (const [k, v] of Object.entries(obj)) {
+      const p = props[k];
+      const next = where ? `${where}.${k}` : k;
+      if (!p) {
+        if (rule.additionalProperties === false) errs.push(`unknown field ${next}`);
+        continue;
+      }
+      validateValue(v, p, next, errs);
+    }
+    return;
+  }
+  if (rule.type === "array") {
+    if (!Array.isArray(val)) { errs.push(`${where} not an array`); return; }
+    if (rule.maxItems && val.length > rule.maxItems) errs.push(`${where} has more than ${rule.maxItems} items`);
+    val.forEach((x, i) => validateValue(x, rule.items!, `${where}[${i}]`, errs));
+    return;
+  }
+  if (rule.type === "integer") {
+    if (typeof val !== "number" || !Number.isInteger(val)) { errs.push(`${where} not an integer`); return; }
+    if (rule.minimum !== undefined && val < rule.minimum) errs.push(`${where} less than ${rule.minimum}`);
+    return;
+  }
+  if (rule.enum && !rule.enum.includes(val as string)) errs.push(`${where} not one of ${rule.enum.join("|")}`);
+  if (rule.type === "string" || rule.pattern || rule.maxLength) {
+    if (typeof val !== "string") { errs.push(`${where} not a string`); return; }
+    if (rule.pattern && !new RegExp(rule.pattern).test(val)) errs.push(`${where} bad format`);
+    if (rule.maxLength && val.length > rule.maxLength) errs.push(`${where} longer than ${rule.maxLength}`);
+  }
+}
 
 function validate(card: Record<string, unknown>): string[] {
   const errs: string[] = [];
-  const props = schema.properties as Record<string, Prop>;
-  for (const k of schema.required) if (!(k in card)) errs.push(`missing ${k}`);
-  for (const [k, v] of Object.entries(card)) {
-    const p = props[k];
-    if (!p) { errs.push(`unknown field ${k}`); continue; }
-    const check = (val: unknown, rule: Prop, where: string) => {
-      if (rule.enum && !rule.enum.includes(val as string)) errs.push(`${where} not one of ${rule.enum.join("|")}`);
-      if (rule.type === "string" || rule.pattern || rule.maxLength) {
-        if (typeof val !== "string") return errs.push(`${where} not a string`);
-        if (rule.pattern && !new RegExp(rule.pattern).test(val)) errs.push(`${where} bad format`);
-        if (rule.maxLength && val.length > rule.maxLength) errs.push(`${where} longer than ${rule.maxLength}`);
-      }
-    };
-    if (p.type === "array") {
-      if (!Array.isArray(v)) { errs.push(`${k} not an array`); continue; }
-      if (p.maxItems && v.length > p.maxItems) errs.push(`${k} has more than ${p.maxItems} items`);
-      v.forEach((x, i) => check(x, p.items!, `${k}[${i}]`));
-    } else check(v, p, k);
-  }
+  validateValue(card, schema as Prop, "", errs);
   return errs;
 }
 
