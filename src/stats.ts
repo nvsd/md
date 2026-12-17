@@ -153,6 +153,12 @@ export class Stats extends DurableObject {
     };
   }
 
+  query(sql: string, params: unknown[] = []): { rows: Record<string, unknown>[]; rowsRead: number; rowsWritten: number } {
+    const cursor = this.ctx.storage.sql.exec(sql, ...params);
+    const rows = cursor.toArray() as Record<string, unknown>[];
+    return { rows, rowsRead: cursor.rowsRead, rowsWritten: cursor.rowsWritten };
+  }
+
   ingest(batch: IngestBatch): { insertedPrs: number; insertedCommits: number; cursor: string | null } {
     let insertedPrs = 0;
     let insertedCommits = 0;

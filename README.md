@@ -28,6 +28,11 @@ Plain HTML and CSS with no framework. `bun run index` writes the homepage, the f
 
 A note counts a visit once someone actually sees it: the page sends one beacon to `/visit`, and a page prerendered on hover waits until it's shown. The Worker keeps one number per file in a SQLite-backed Durable Object (`Visits` in `src/worker.ts`), with no cookies and nothing about the visitor. Pages are served with empty `data-visits` cells, and the Worker fills them in as the page streams out. A folder's count is the sum of its files.
 
-## Agents and WebMCP
+## Agents, WebMCP, and MCP servers
 
 Pages load one script, built from `client/site.ts` by `bun run index`. It counts visits and, in browsers with WebMCP, registers read-only tools for the browser's agent: `list_files`, `read_file`, and `get_stats`.
+
+Two MCP servers are included:
+
+- **Public remote MCP (`https://zack.md/mcp`):** Streamable HTTP (JSON-RPC 2.0), read-only access to public site data (`list_files`, `read_file`, `search_files`, `get_stats`, `get_visits`, `list_work`, plus `zack://` resources).
+- **Local authenticated MCP (`bun run mcp` / `mcp/server.ts`):** Stdio MCP server with full access to `zack.md` Durable Object SQL (`Stats`, `Visits`), `WORK` KV, `worklog` card review, local `gh` and `cf` CLIs, and local repositories under `~/Projects`. Reads `STATS_INGEST_SECRET` from the environment or `~/.config/zack-md/mcp.env`.

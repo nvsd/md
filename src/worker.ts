@@ -13,6 +13,7 @@ import { DurableObject } from "cloudflare:workers";
 import { scanCard } from "../aggregator/privacy";
 import skillsTaxonomy from "../aggregator/skills.json";
 import { renderMarkdown, wantsHtml } from "./markdown";
+import { handlePublicMcp } from "./mcp";
 import { SCRIPT, SPECULATION } from "./site.gen";
 import { Stats, type DirectCommitRecord, type IngestBatch, type PrRecord } from "./stats";
 
@@ -80,6 +81,12 @@ export class Visits extends DurableObject {
     for (const row of this.ctx.storage.sql.exec<{ path: string; n: number }>("SELECT path, n FROM visits")) out[row.path] = row.n;
     return out;
   }
+
+  query(sql: string, params: unknown[] = []): { rows: Record<string, unknown>[]; rowsRead: number; rowsWritten: number } {
+    const cursor = this.ctx.storage.sql.exec(sql, ...params);
+    const rows = cursor.toArray() as Record<string, unknown>[];
+    return { rows, rowsRead: cursor.rowsRead, rowsWritten: cursor.rowsWritten };
+  }
 }
 
 type Exports = {
@@ -136,10 +143,20 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
       if (path === "/visit") return countVisit(req, env, ctx, url);
+      if (path === "/mcp") {
+        return handlePublicMcp(req, {
+          origin: url.origin,
+          fetchAsset: (p) => env.ASSETS.fetch(new Request(url.origin + p)),
+          getStats: () => statsOf(ctx).summary(),
+          getVisits: () => visitsOf(ctx).counts(),
+          getApprovedWork: async () => (await approved(env)) as unknown as Record<string, unknown>[],
+        });
+      }
       if (path === "/api/stats/summary") return statsSummary(req, ctx);
       if (path === "/api/stats/cursor") return statsCursor(req, env, ctx);
       if (path === "/api/stats/ingest") return statsIngest(req, env, ctx, url);
       if (path === "/api/stats/webhook") return statsWebhook(req, env, ctx);
+      if (path.startsWith("/api/admin/")) return adminApi(path, req, env, ctx, url);
       if (path === "/work") return html(await workPage(env));
       if (MOVED[path]) return new Response(null, { status: 301, headers: { location: MOVED[path] + url.search } });
       if (path === "/review" || path.startsWith("/review/")) {
@@ -293,6 +310,90 @@ async function statsWebhook(req: Request, env: Env, ctx: ExecutionContext): Prom
   }
 
   return Response.json({ ok: true, ignored: event });
+}
+
+// ---------- admin API (bearer-authenticated for local MCP) ----------
+
+async function adminApi(path: string, req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  const denied = bearerAuthorized(req, env.STATS_INGEST_SECRET);
+  if (denied) return denied;
+
+  if (path === "/api/admin/sql") {
+    if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+    const { target, sql, params } = (await req.json()) as { target?: string; sql?: string; params?: unknown[] };
+    if (!sql || (target !== "stats" && target !== "visits")) {
+      return Response.json({ ok: false, msg: "Provide target ('stats' | 'visits') and sql" }, { status: 400 });
+    }
+    const stub = target === "stats" ? statsOf(ctx) : visitsOf(ctx);
+    const result = await stub.query(sql, Array.isArray(params) ? params : []);
+    return Response.json({ ok: true, target, ...result }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/kv") {
+    if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+    const prefix = url.searchParams.get("prefix") ?? undefined;
+    const keys: { name: string; metadata?: unknown }[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await env.WORK.list({ prefix, cursor });
+      for (const k of page.keys) keys.push({ name: k.name, metadata: k.metadata });
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    return Response.json({ ok: true, count: keys.length, keys }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/kv/get") {
+    if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+    const key = url.searchParams.get("key");
+    if (!key) return Response.json({ ok: false, msg: "Missing key" }, { status: 400 });
+    const { value, metadata } = await env.WORK.getWithMetadata(key, "text");
+    return Response.json({ ok: true, key, value, metadata }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/kv/put") {
+    if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+    const { key, value, metadata } = (await req.json()) as { key?: string; value?: unknown; metadata?: Record<string, unknown> };
+    if (!key || value === undefined) return Response.json({ ok: false, msg: "Missing key or value" }, { status: 400 });
+    const raw = typeof value === "string" ? value : JSON.stringify(value);
+    await env.WORK.put(key, raw, metadata ? { metadata } : undefined);
+    return Response.json({ ok: true, key }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/kv/delete") {
+    if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+    const { key } = (await req.json()) as { key?: string };
+    if (!key) return Response.json({ ok: false, msg: "Missing key" }, { status: 400 });
+    await env.WORK.delete(key);
+    return Response.json({ ok: true, key }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/review") {
+    if (req.method === "GET") {
+      const [paths, done, live] = await Promise.all([cardPaths(env), decisions(env), approved(env)]);
+      const pendingEntries = [...paths].filter(([id]) => !done.has(id));
+      const pending = await Promise.all(
+        pendingEntries.map(async ([id, ref]) => {
+          const card = await readCard(env, ref.path, ref.sha);
+          return { id, path: ref.path, sha: ref.sha, privacyHits: scanCard(card), card };
+        }),
+      );
+      pending.sort((a, b) => b.card.date.localeCompare(a.card.date));
+      const rejected = [...done].filter(([, d]) => d === "rejected").map(([id]) => id);
+      return Response.json({ ok: true, pending, approved: live, rejected }, { headers: { "cache-control": "no-store" } });
+    }
+    if (req.method === "POST") {
+      const { id, action } = (await req.json()) as { id?: string; action?: string };
+      if (!id || !["approve", "reject", "undo"].includes(action ?? "")) {
+        return Response.json({ ok: false, msg: "Provide id and action ('approve' | 'reject' | 'undo')" }, { status: 400 });
+      }
+      const fakeUrl = new URL(`${url.origin}/review/${id}/${action}?json=1`);
+      const fakeReq = new Request(fakeUrl, { method: "POST", headers: { accept: "application/json" } });
+      return decide(`/review/${id}/${action}`, fakeUrl, fakeReq, env);
+    }
+    return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
+  }
+
+  return Response.json({ ok: false, msg: "Not found" }, { status: 404 });
 }
 
 // ---------- auth: Cloudflare Access ----------
