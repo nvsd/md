@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "categories": [
     {
       "id": "product-strategy",
@@ -88,6 +88,46 @@
         "Bug & flaky test triage",
         "Static analysis & code quality",
         "Memory & performance profiling"
+      ]
+    },
+    {
+      "id": "business-finance",
+      "name": "Business & Finance",
+      "description": "Accounting, operations, marketing, and company building.",
+      "skills": [
+        "Accounting & bookkeeping",
+        "Financial modeling",
+        "Company operations",
+        "Legal & compliance",
+        "Fundraising & equity",
+        "Marketing & distribution"
+      ]
+    },
+    {
+      "id": "creative-media",
+      "name": "Creative & Media",
+      "description": "Music, art, typography, video, and creative craft.",
+      "skills": [
+        "Audio & music production",
+        "Typography & graphic art",
+        "Video & animation",
+        "Storytelling & editing",
+        "Photography & visual arts"
+      ]
+    },
+    {
+      "id": "learning-life",
+      "name": "Learning & Life",
+      "description": "Curiosity, reading, hobbies, health, and everyday exploration.",
+      "skills": [
+        "Reading & literature",
+        "Philosophy & mental models",
+        "Science & math",
+        "Fitness & health",
+        "Cooking & food",
+        "Travel & culture",
+        "Gaming & interactive media",
+        "Personal productivity"
       ]
     }
   ]
