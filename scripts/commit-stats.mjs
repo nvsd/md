@@ -72,10 +72,10 @@ if (!me?.login) {
 }
 const login = me.login;
 
-const repos = new Map(); // full_name -> { fork, language, private }
+const repos = new Map(); // full_name -> { fork, language }
 const add = (r) => {
 	if (r?.full_name && !repos.has(r.full_name))
-		repos.set(r.full_name, { fork: !!r.fork, language: r.language || null, private: !!r.private });
+		repos.set(r.full_name, { fork: !!r.fork, language: r.language || null });
 };
 
 for await (const page of pages("/user/repos?affiliation=owner,collaborator,organization_member"))
@@ -111,6 +111,11 @@ async function contributorStats(full) {
 }
 
 const weeks = new Map(); // week start (seconds) -> { c, a, d }
+const addWeek = (key, c, a = 0, d = 0) => {
+	const t = weeks.get(key) || { c: 0, a: 0, d: 0 };
+	t.c += c; t.a += a; t.d += d;
+	weeks.set(key, t);
+};
 const languages = new Map();
 let projects = 0, skippedForks = 0, unreadable = 0, commitsOnly = 0;
 
@@ -124,9 +129,7 @@ for (const [full, info] of repos) {
 	if (mine) {
 		for (const w of mine.weeks) {
 			if (!w.c && !w.a && !w.d) continue;
-			const t = weeks.get(w.w) || { c: 0, a: 0, d: 0 };
-			t.c += w.c; t.a += w.a; t.d += w.d;
-			weeks.set(w.w, t);
+			addWeek(w.w, w.c, w.a, w.d);
 		}
 		counted = mine.total;
 		// Very large projects report commits but no line counts.
@@ -140,10 +143,7 @@ for (const [full, info] of repos) {
 				const d = new Date(when);
 				d.setUTCHours(0, 0, 0, 0);
 				d.setUTCDate(d.getUTCDate() - d.getUTCDay()); // weeks start on Sunday, like GitHub's
-				const key = d.getTime() / 1000;
-				const t = weeks.get(key) || { c: 0, a: 0, d: 0 };
-				t.c++;
-				weeks.set(key, t);
+				addWeek(d.getTime() / 1000, 1);
 				counted++;
 			}
 		}
@@ -158,9 +158,9 @@ for (const [full, info] of repos) {
 // ---------- pull requests ----------
 
 // Search allows 30 requests a minute.
-async function search(q, perPage = 1, page = 1) {
+async function search(q) {
 	await sleep(2100);
-	const res = await gh(`/search/issues?q=${encodeURIComponent(q)}&per_page=${perPage}&page=${page}&sort=created&order=desc`);
+	const res = await gh(`/search/issues?q=${encodeURIComponent(q)}&per_page=1&sort=created&order=desc`);
 	return res.body ?? { total_count: 0, items: [] };
 }
 const count = async (q) => (await search(q)).total_count;

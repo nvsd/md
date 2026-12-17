@@ -1,0 +1,30 @@
+---
+name: Zack Novosad
+host: zack.md
+description: Zack Novosad's personal site.
+avatar:
+  alt: Black and white headshot of Zack Novosad
+  src: /img/zack-96.a046fc36.jpg
+  srcset: /img/zack-192.f19555d6.jpg 2x, /img/zack-288.84454820.jpg 3x
+  sources:
+    - type: image/avif
+      srcset: /img/zack-96.bd42986a.avif 1x, /img/zack-192.9435e298.avif 2x, /img/zack-288.eaf2fc93.avif 3x
+    - type: image/webp
+      srcset: /img/zack-96.fde6322c.webp 1x, /img/zack-192.48be83d5.webp 2x, /img/zack-288.f6f633ef.webp 3x
+  og:
+    src: /img/zack-460.ddae0a5c.jpg
+    width: 460
+    height: 460
+links:
+  - label: X
+    url: https://x.com/zcknvsd
+  - label: LinkedIn
+    url: https://www.linkedin.com/in/zack-novosad/
+building:
+  - name: ManyAve
+    url: https://manyave.com
+    swatches: ["#6545a0", "#272432", "#f6f5f8"]
+  - name: BuildWithFriends
+    url: https://buildwithfriends.dev
+    swatches: ["oklch(0.549 0.228 294.32)", "oklch(0.121 0.004 245.47)", "oklch(0.97 0.003 264.54)"]
+---

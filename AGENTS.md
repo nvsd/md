@@ -4,4 +4,4 @@
 - Leave out specifics like names, sites, repositories, and file paths unless the content can't work without them.
 - Write in the voice set out in `public/agents/voice.md`.
 - Keep personal information off the site. A name, a LinkedIn profile, and an X account are the only exceptions.
-- Pages are plain HTML and CSS, built by `bun run index`, with no UI framework. `client/site.ts` is the only script: it counts visits and registers the WebMCP tools. Run `bun run index` after any change to a page, the script, or a file.
+- Pages are plain HTML and CSS, built by `bun run index`, with no UI framework. `client/site.ts` is the only script: it counts visits, registers the WebMCP tools, remembers open folders, lets `Esc` step back up a level, and morphs the page title on navigation. Run `bun run index` after any change to a page, the script, or a file.

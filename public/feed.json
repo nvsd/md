@@ -1,0 +1,94 @@
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Zack Novosad",
+  "home_page_url": "https://zack.md/",
+  "feed_url": "https://zack.md/feed.json",
+  "description": "Zack Novosad's personal site.",
+  "authors": [
+    {
+      "name": "Zack Novosad",
+      "url": "https://zack.md/"
+    }
+  ],
+  "items": [
+    {
+      "id": "https://zack.md/product/deep-not-wide.md",
+      "url": "https://zack.md/product/deep-not-wide.md",
+      "title": "Deep, not wide: a glossary for judging product features",
+      "summary": "What makes a feature deep instead of wide, the three moves that deepen it, three tests for a change, and the terms that go with them.",
+      "date_published": "2026-12-16T00:00:00Z",
+      "date_modified": "2026-12-16T00:00:00Z",
+      "tags": [
+        "reference",
+        "onboarding",
+        "any",
+        "docs"
+      ]
+    },
+    {
+      "id": "https://zack.md/agents/glossary.md",
+      "url": "https://zack.md/agents/glossary.md",
+      "title": "Glossary",
+      "summary": "Shared terms for code, reviews, tickets, and proofs, so everyone means the same thing.",
+      "date_published": "2026-12-16T00:00:00Z",
+      "date_modified": "2026-12-16T00:00:00Z"
+    },
+    {
+      "id": "https://zack.md/startups/posthog-first-1000-users.md",
+      "url": "https://zack.md/startups/posthog-first-1000-users.md",
+      "title": "How PostHog got its first 1,000 users, step by step",
+      "summary": "James Hawkins's account of taking PostHog from idea to 1,000 users in about four months, turned into 21 ordered steps and 8 lessons.",
+      "date_published": "2026-12-16T00:00:00Z",
+      "date_modified": "2026-12-16T00:00:00Z",
+      "tags": [
+        "breakdown",
+        "go-to-market",
+        "idea-validation",
+        "pricing",
+        "user-acquisition",
+        "pre-pmf",
+        "series"
+      ]
+    },
+    {
+      "id": "https://zack.md/agents/principles.md",
+      "url": "https://zack.md/agents/principles.md",
+      "title": "Principles",
+      "summary": "Principles for building products with people and AI agents. Use them anywhere.",
+      "date_published": "2026-12-16T00:00:00Z",
+      "date_modified": "2026-12-16T00:00:00Z"
+    },
+    {
+      "id": "https://zack.md/skills/source-breakdown/SKILL.md",
+      "url": "https://zack.md/skills/source-breakdown/SKILL.md",
+      "title": "source-breakdown",
+      "summary": "Turn an article, blog series, talk or other source into a step-by-step markdown note for zack.md, with strict front matter and labels from the zack.md taxonomy, a humanizer pass, and a link from the homepage. Use when asked to \"break down\", \"turn into steps\" or \"make a zack.md note\" from a URL or document.",
+      "date_published": "2026-12-16T00:00:00Z",
+      "date_modified": "2026-12-16T00:00:00Z"
+    },
+    {
+      "id": "https://zack.md/agents/taxonomy.md",
+      "url": "https://zack.md/agents/taxonomy.md",
+      "title": "Taxonomy for zack.md notes",
+      "summary": "The closed set of labels every note on zack.md must use, and the rules for applying them.",
+      "date_published": "2026-12-16T00:00:00Z",
+      "date_modified": "2026-12-16T00:00:00Z"
+    },
+    {
+      "id": "https://zack.md/agents/voice.md",
+      "url": "https://zack.md/agents/voice.md",
+      "title": "Voice",
+      "summary": "How to write and talk, for people and AI agents. Use it anywhere.",
+      "date_published": "2026-12-16T00:00:00Z",
+      "date_modified": "2026-12-16T00:00:00Z"
+    },
+    {
+      "id": "https://zack.md/agents/nerfing.md",
+      "url": "https://zack.md/agents/nerfing.md",
+      "title": "Watch out for nerfing (sandbagging)",
+      "summary": "How features get quietly capped before anyone uses them, and how to stop agents from doing it.",
+      "date_published": "2026-12-16T00:00:00Z",
+      "date_modified": "2026-12-16T00:00:00Z"
+    }
+  ]
+}

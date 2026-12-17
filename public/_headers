@@ -1,11 +1,23 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+
 /*.md
   Content-Type: text/plain; charset=utf-8
-  X-Content-Type-Options: nosniff
+  Content-Signal: ai-train=yes, search=yes, ai-input=yes
+
+/llms.txt
+  Content-Type: text/markdown; charset=utf-8
+  Content-Signal: ai-train=yes, search=yes, ai-input=yes
+
+/.well-known/*
+  Access-Control-Allow-Origin: *
 
 # Photo files carry a content hash in their names, so they never change.
 /img/*
   Cache-Control: public, max-age=31536000, immutable
-  X-Content-Type-Options: nosniff
 
 # Script files carry a content hash in their names too.
 /js/*

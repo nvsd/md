@@ -1,0 +1,20 @@
+{
+  "serverInfo": {
+    "name": "zack.md",
+    "version": "1.0.0"
+  },
+  "description": "Read-only access to notes, agent rules, skills on zack.md.",
+  "endpoint": "https://zack.md/mcp",
+  "transport": {
+    "type": "streamable-http",
+    "url": "https://zack.md/mcp"
+  },
+  "capabilities": {
+    "tools": {},
+    "resources": {},
+    "prompts": {}
+  },
+  "authentication": {
+    "required": false
+  }
+}
