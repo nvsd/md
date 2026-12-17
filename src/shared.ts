@@ -26,7 +26,6 @@ const SPEC_WHERE = {
     { href_matches: "/*" },
     { not: { href_matches: "/review*" } },
     { not: { href_matches: "/search*" } },
-    { not: { href_matches: "/voice/*" } },
     { not: { href_matches: "/api/*" } },
     { not: { href_matches: "/feed.*" } },
     { not: { href_matches: "/*\\?*" } },

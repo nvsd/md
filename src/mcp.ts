@@ -2,7 +2,6 @@
 import { searchDocs, type SearchDoc } from "./search";
 import { normFolder, type ListedFolder, type SiteConfig } from "./shared";
 import type { StatsSummary } from "./stats";
-import { checkVoice } from "./voice";
 
 type McpEnv = { ASSETS: Fetcher; WORK?: KVNamespace };
 export type McpHooks = {
@@ -62,14 +61,6 @@ function buildTools(env: McpEnv, site: SiteConfig, hooks: McpHooks) {
       ["query"], true,
     ),
   ];
-  if (site.hasVoice) {
-    list.push(tool(
-      "check_voice",
-      `Checks a draft against ${site.host}'s writing rules (no em dashes, no semicolons, no acronyms, no jargon or hype) and returns exact violations.`,
-      { text: { type: "string", description: "Draft text to check." } },
-      ["text"],
-    ));
-  }
   if (site.hasStats || hooks.getStats) {
     list.push(tool("get_stats", "Returns lifetime GitHub totals: commits, lines added and removed, projects, and pull requests opened, merged, and reviewed, by year."));
   }
@@ -248,13 +239,6 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     const res = await env.ASSETS.fetch(new Request(`${origin}/search.json`));
     if (!res.ok) return rpcResult(id, toolText("The search index isn't available yet.", true));
     return rpcResult(id, toolText(JSON.stringify(searchDocs((await res.json()) as SearchDoc[], query, folder), null, 2)));
-  },
-  async check_voice(id, args, _env, _origin, site) {
-    if (!site.hasVoice) return rpcError(id, -32602, "Unknown tool: check_voice");
-    const text = typeof args.text === "string" ? args.text : "";
-    if (!text.trim()) return rpcError(id, -32602, "Missing required argument: text.");
-    const report = checkVoice(text);
-    return rpcResult(id, toolText(JSON.stringify({ ok: report.ok, count: report.count, hits: report.hits }, null, 2)));
   },
   async get_stats(id, _args, env, origin, site, hooks) {
     if (!site.hasStats && !hooks.getStats) return rpcError(id, -32602, "Unknown tool: get_stats");

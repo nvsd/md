@@ -33,7 +33,6 @@ import {
   type PrRecord, type StatsDashboard, type StatsSummary,
 } from "./stats";
 import { isTerminalClient, renderTerminalIndex } from "./terminal";
-import { checkVoice, voiceScratchpadHtml } from "./voice";
 
 export { Stats };
 
@@ -605,7 +604,6 @@ export default {
       if (path === "/api/stats/ingest") return statsIngest(req, env, ctx, url);
       if (path === "/api/stats/webhook") return statsWebhook(req, env, ctx);
       if (path.startsWith("/api/admin/")) return adminApi(path, req, env, ctx, url);
-      if (path === "/voice/check") return voiceCheckResponse(req, url);
       if (isRead && path === "/stats") return statsResponse(req, url, env, ctx);
       if (isRead && path === "/work") return workResponse(req, url, env, ctx);
       if (isRead && path === "/agents/bundle.md") return agentsBundleResponse(req, url, env, ctx);
@@ -985,47 +983,101 @@ async function decisions(env: WorkEnv): Promise<Map<string, Decision>> {
 
 const approved = (env: WorkEnv): Promise<Card[]> => env.WORK.get<Card[]>(APPROVED_KEY, "json").then((v) => v ?? []);
 
-// Show worklog cards by default without manual approval, while still blocking any
-// card that trips hard privacy rules (keys, tokens, emails, private IPs) or was explicitly rejected.
-async function fetchPublicCardsFresh(env: Env): Promise<Card[]> {
+const PUBLIC_CARDS_KEY = "public_cards_v1";
+const PUBLIC_CARDS_KV_TTL_MS = 300_000; // 5 minutes before background refresh
+const MAX_FETCH_PER_SYNC = 12; // stay well below Cloudflare Workers' 50-subrequest cap
+
+type PublicCardsBlob = { at: number; shas: Record<string, string>; cards: Card[]; complete: boolean };
+
+async function syncPublicCards(env: Env, existing?: PublicCardsBlob | null): Promise<Card[]> {
   if (publicCardsInflight) return publicCardsInflight;
   publicCardsInflight = (async () => {
     try {
-      if (hasRepo(env)) {
-        const [paths, done] = await Promise.all([
-          cardPaths(env),
-          hasWork(env) ? decisions(env) : Promise.resolve(new Map<string, Decision>()),
-        ]);
-        const visibleRefs = [...paths].filter(([id]) => done.get(id) !== "rejected");
-        const loaded = await Promise.all(visibleRefs.map(([, ref]) => readCard(env, ref.path, ref.sha).catch(() => null)));
-        const safe = loaded
-          .filter((c): c is Card => Boolean(c) && scanCardDetailed(c).blocks.length === 0)
-          .sort((a, b) => b.date.localeCompare(a.date));
-        publicCardsCache = { at: Date.now(), cards: safe };
-        return safe;
-      }
-      if (hasWork(env)) {
-        const list = await approved(env);
+      if (!hasRepo(env)) {
+        const list = hasWork(env) ? await approved(env) : [];
         publicCardsCache = { at: Date.now(), cards: list };
         return list;
       }
+      const [paths, done, prev] = await Promise.all([
+        cardPaths(env),
+        hasWork(env) ? decisions(env) : Promise.resolve(new Map<string, Decision>()),
+        existing !== undefined
+          ? Promise.resolve(existing)
+          : hasWork(env)
+            ? env.WORK.get<PublicCardsBlob>(PUBLIC_CARDS_KEY, "json").catch(() => null)
+            : Promise.resolve(null),
+      ]);
+
+      const prevCards = new Map<string, Card>((prev?.cards ?? []).map((c) => [c.id, c]));
+      const prevShas = prev?.shas ?? {};
+      const nextCards: Card[] = [];
+      const nextShas: Record<string, string> = {};
+      const toFetch: [string, CardRef][] = [];
+
+      for (const [id, ref] of paths) {
+        if (done.get(id) === "rejected") continue;
+        const cached = prevCards.get(id);
+        if (cached && prevShas[id] === ref.sha) {
+          nextCards.push(cached);
+          nextShas[id] = ref.sha;
+        } else {
+          toFetch.push([id, ref]);
+        }
+      }
+
+      // Fetch newest missing/changed cards first, strictly bounded per request to avoid Error 1101.
+      toFetch.sort((a, b) => b[1].path.localeCompare(a[1].path));
+      const batch = toFetch.slice(0, MAX_FETCH_PER_SYNC);
+      if (batch.length) {
+        const loaded = await Promise.all(batch.map(async ([id, ref]) => {
+          const card = await readCard(env, ref.path, ref.sha).catch(() => null);
+          return { id, sha: ref.sha, card };
+        }));
+        for (const { id, sha, card } of loaded) {
+          if (!card) continue;
+          nextShas[id] = sha;
+          if (scanCardDetailed(card).blocks.length === 0) nextCards.push(card);
+        }
+      }
+
+      nextCards.sort((a, b) => b.date.localeCompare(a.date));
+      const complete = toFetch.length <= MAX_FETCH_PER_SYNC;
+      publicCardsCache = { at: Date.now(), cards: nextCards };
+      if (hasWork(env)) {
+        await env.WORK.put(PUBLIC_CARDS_KEY, JSON.stringify({
+          at: Date.now(), shas: nextShas, cards: nextCards, complete,
+        } satisfies PublicCardsBlob)).catch(() => {});
+      }
+      return nextCards;
     } catch (err) {
       console.error("public cards", err);
+      if (existing?.cards?.length) return existing.cards;
       if (hasWork(env)) {
         try { return await approved(env); } catch {}
       }
+      return publicCardsCache?.cards ?? [];
     }
-    return publicCardsCache?.cards ?? [];
   })().finally(() => { publicCardsInflight = undefined; });
   return publicCardsInflight;
 }
 
 async function publicCards(env: Env, ctx?: ExecutionContext): Promise<Card[]> {
   if (publicCardsCache) {
-    if (ctx && Date.now() - publicCardsCache.at > CARDS_TTL_MS) ctx.waitUntil(fetchPublicCardsFresh(env));
+    if (ctx && Date.now() - publicCardsCache.at > CARDS_TTL_MS) ctx.waitUntil(syncPublicCards(env));
     return publicCardsCache.cards;
   }
-  return fetchPublicCardsFresh(env);
+  if (hasWork(env)) {
+    const kv = await env.WORK.get<PublicCardsBlob>(PUBLIC_CARDS_KEY, "json").catch(() => null);
+    if (kv?.cards?.length) {
+      publicCardsCache = { at: Date.now(), cards: kv.cards };
+      if (ctx && (!kv.complete || Date.now() - kv.at > PUBLIC_CARDS_KV_TTL_MS)) {
+        ctx.waitUntil(syncPublicCards(env, kv));
+      }
+      return kv.cards;
+    }
+    return syncPublicCards(env, kv);
+  }
+  return syncPublicCards(env, null);
 }
 
 async function decide(path: string, url: URL, req: Request, env: ReviewEnv): Promise<Response> {
@@ -1263,51 +1315,6 @@ ${languageBarsHtml(summary.languages)}
   });
 }
 
-async function voiceCheckResponse(req: Request, url: URL): Promise<Response> {
-  let text = url.searchParams.get("text") ?? "";
-  if (req.method === "POST") {
-    const ct = req.headers.get("content-type") ?? "";
-    if (ct.includes("application/json")) {
-      const body = (await req.json().catch(() => ({}))) as { text?: unknown };
-      text = typeof body.text === "string" ? body.text : "";
-    } else if (ct.includes("application/x-www-form-urlencoded")) {
-      const fd = await req.formData().catch(() => null);
-      text = String(fd?.get("text") ?? "");
-    } else {
-      text = await req.text();
-    }
-  }
-  const report = text.trim() ? checkVoice(text) : null;
-  const accept = (req.headers.get("accept") ?? "").toLowerCase();
-  if (accept.includes("application/json") && !accept.includes("text/html")) {
-    return Response.json(report ?? { ok: true, count: 0, hits: [] }, { headers: { "cache-control": "no-store" } });
-  }
-  if (wantsMarkdown(req) && report) {
-    const lines = [
-      report.ok ? "# Voice check: clean" : `# Voice check: ${report.count} ${report.count === 1 ? "issue" : "issues"}`,
-      "",
-      ...report.hits.map((h) => `- **${h.rule}** (\`${h.match}\`): ${h.tip}`),
-    ];
-    return mdReply(req, lines.join("\n") + "\n", { vary: "Accept" });
-  }
-
-  const resultHtml = !report ? ""
-    : report.ok
-      ? `<p class="msg">Looks clean. Zero rule violations found.</p>`
-      : `<p class="msg">${report.count} ${report.count === 1 ? "thing" : "things"} to tighten:</p>
-<div class="voice-preview">${report.highlightedHtml}</div>
-<ul>${report.hits.map((h) => `<li><strong>${esc(h.rule)}</strong> (<code>${esc(h.match)}</code>): ${esc(h.tip)}</li>`).join("")}</ul>`;
-
-  const body = `<p class="muted">Checks text against <a href="/agents/voice.md">voice.md</a> (no em dashes, no semicolons, no acronyms, no jargon or hype). Runs locally with zero model calls.</p>
-<form method="post" action="/voice/check" class="voice-form">
-  <label class="visually-hidden" for="voice-input">Text to check</label>
-  <textarea id="voice-input" name="text" rows="6" placeholder="Paste a draft here...">${esc(text)}</textarea>
-  <button type="submit">Check voice</button>
-</form>
-${resultHtml}`;
-  return htmlReply(req, layout("Voice check", body, true), { cache: "no-store", vary: "Accept" });
-}
-
 async function agentsBundleResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
   const folders = await loadFolders(env, url.origin);
   const agents = folders.find((f) => f.name === "agents");
@@ -1367,8 +1374,7 @@ async function markdownPage(req: Request, url: URL, env: Env, ctx: ExecutionCont
     });
   }
   const page = renderMarkdown(raw, url.pathname, SITE.host);
-  const extra = url.pathname === "/agents/voice.md" ? voiceScratchpadHtml() : "";
-  const body = `<article class="prose">${page.html}</article>${extra}${bl}<p class="raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
+  const body = `<article class="prose">${page.html}</article>${bl}<p class="raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
   const html = workerPage(page.title, body, {
     description: page.description,
     canonical: `${SITE.origin}${url.pathname}`,

@@ -436,19 +436,6 @@ a.chip:hover { background: var(--line-strong); }
 .stats-table th:first-child, .stats-table td:first-child { text-align: left; }
 .stats-table th { color: var(--mu); font-weight: 500; }
 
-.voice-box { margin-top: 2.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-.voice-box summary { cursor: pointer; font: 600 var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
-.voice-box summary:hover { color: var(--fg); }
-.voice-form { display: grid; gap: 10px; margin-top: 12px; }
-.voice-form textarea {
-  width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r);
-  background: transparent; color: var(--fg); font: var(--text-sm)/1.5 var(--sans); resize: vertical;
-}
-.voice-form textarea:focus { border-color: var(--fg); outline: none; }
-.voice-form button { justify-self: start; font: var(--text-xs)/1.25rem var(--mono); padding: 6px 12px; border-radius: var(--r); border: 1px solid var(--fg); background: var(--fg); color: var(--bg); cursor: pointer; }
-.voice-preview { white-space: pre-wrap; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--tint); font: var(--text-sm)/1.6 var(--sans); margin: 1rem 0; }
-.voice-preview mark { background: color-mix(in srgb, var(--warn) 28%, transparent); color: inherit; border-radius: 2px; padding: 0 2px; }
-
 /* ---------- the card a file row shows on hover (client/site.ts adds it where there's a mouse) ---------- */
 
 .peek {
