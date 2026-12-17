@@ -16,16 +16,24 @@
 // private repository.
 import { DurableObject } from "cloudflare:workers";
 import { parseKeywords, scanCard, scanCardDetailed } from "../aggregator/privacy";
+import {
+  audienceSplitHtml, languageBarsHtml, multiAxisChartSvg, relativeTime,
+  renderStatsTerminal, weeklyToPoints, yearlyToPoints,
+} from "./charts";
 import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
 import { handleMcp } from "./mcp";
 import { findMovedOrSuggestion, searchDocs, type SearchDoc } from "./search";
 import {
   acceptQuality, CONTENT_SIGNAL, crumbHere, crumbUp, esc, estimateTokens,
-  type ListedFile, type ListedFolder, normFolder, renderPage, searchForm, SEP, tokenize,
+  type ListedFile, type ListedFolder, normFolder, renderPage, searchForm, SEP, splitFrontMatter, tokenize,
 } from "./shared";
-import { SCRIPT, SITE } from "./site.gen";
-import { Stats, type DirectCommitRecord, type IngestBatch, type PrRecord } from "./stats";
+import { SCRIPT, SITE, STYLE } from "./site.gen";
+import {
+  Stats, type DirectCommitRecord, type IngestBatch, type PresenceState,
+  type PrRecord, type StatsDashboard, type StatsSummary,
+} from "./stats";
 import { isTerminalClient, renderTerminalIndex } from "./terminal";
+import { checkVoice, voiceScratchpadHtml } from "./voice";
 
 export { Stats };
 
@@ -38,13 +46,15 @@ interface Env {
   WORKLOG_REPO?: string; // e.g. owner/worklog
   GITHUB_API?: string; // default https://api.github.com (override for local testing)
   REVIEW_KEYWORDS?: string; // optional comma-separated keywords to flag as soft warnings on /review
-  STATS_INGEST_SECRET?: string; // shared bearer token for /api/stats/* and /api/admin/*
+  STATS_INGEST_SECRET?: string; // shared bearer token for /api/stats/*, /api/presence, and /api/admin/*
   GITHUB_WEBHOOK_SECRET?: string; // HMAC-SHA256 secret for /api/stats/webhook
 }
 
 type WorkEnv = Env & { WORK: KVNamespace };
-type ReviewEnv = WorkEnv & { ACCESS_TEAM_DOMAIN: string; ACCESS_AUD: string; GITHUB_TOKEN: string; WORKLOG_REPO: string };
+type RepoEnv = Env & { GITHUB_TOKEN: string; WORKLOG_REPO: string };
+type ReviewEnv = WorkEnv & RepoEnv & { ACCESS_TEAM_DOMAIN: string; ACCESS_AUD: string };
 const hasWork = (env: Env): env is WorkEnv => Boolean(env.WORK);
+const hasRepo = (env: Env): env is RepoEnv => Boolean(env.GITHUB_TOKEN && env.WORKLOG_REPO);
 const hasReview = (env: Env): env is ReviewEnv =>
   Boolean(env.WORK && env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD && env.GITHUB_TOKEN && env.WORKLOG_REPO);
 
@@ -79,15 +89,26 @@ export class Visits extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS visits (path TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS agent_visits (path TEXT PRIMARY KEY, n INTEGER NOT NULL)");
   }
 
   add(path: string): void {
     this.ctx.storage.sql.exec("INSERT INTO visits (path, n) VALUES (?, 1) ON CONFLICT (path) DO UPDATE SET n = n + 1", path);
   }
 
+  addAgent(path: string): void {
+    this.ctx.storage.sql.exec("INSERT INTO agent_visits (path, n) VALUES (?, 1) ON CONFLICT (path) DO UPDATE SET n = n + 1", path);
+  }
+
   counts(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const row of this.ctx.storage.sql.exec<{ path: string; n: number }>("SELECT path, n FROM visits")) out[row.path] = row.n;
+    return out;
+  }
+
+  agentCounts(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const row of this.ctx.storage.sql.exec<{ path: string; n: number }>("SELECT path, n FROM agent_visits")) out[row.path] = row.n;
     return out;
   }
 
@@ -105,20 +126,111 @@ type Exports = {
 const visitsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Visits.getByName("site");
 const statsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Stats.getByName("site");
 
-async function loadVisits(ctx: ExecutionContext): Promise<Record<string, number> | undefined> {
-  try {
-    return await visitsOf(ctx).counts();
-  } catch (err) {
-    console.error("visit counts", err);
-    return undefined;
-  }
+// Isolate-level caches: files.json and rendered markdown are immutable per deploy,
+// and visits/stats/cards use short SWR caches so page loads stay near-instant.
+const VISITS_TTL_MS = 15_000;
+const DASHBOARD_TTL_MS = 20_000;
+const CARDS_TTL_MS = 60_000;
+
+let visitsCache: { at: number; counts: Record<string, number> } | undefined;
+let visitsInflight: Promise<Record<string, number> | undefined> | undefined;
+let agentVisitsCache: { at: number; counts: Record<string, number> } | undefined;
+let agentVisitsInflight: Promise<Record<string, number> | undefined> | undefined;
+let dashboardCache: { at: number; data: StatsDashboard } | undefined;
+let dashboardInflight: Promise<StatsDashboard | undefined> | undefined;
+let publicCardsCache: { at: number; cards: Card[] } | undefined;
+let publicCardsInflight: Promise<Card[]> | undefined;
+let foldersCache: ListedFolder[] | undefined;
+let listedCache: Set<string> | undefined;
+const markdownCache = new Map<string, string>();
+
+async function fetchVisitsFresh(ctx: ExecutionContext): Promise<Record<string, number> | undefined> {
+  if (visitsInflight) return visitsInflight;
+  visitsInflight = visitsOf(ctx).counts()
+    .then((counts) => { visitsCache = { at: Date.now(), counts }; return counts; })
+    .catch((err) => { console.error("visit counts", err); return visitsCache?.counts; })
+    .finally(() => { visitsInflight = undefined; });
+  return visitsInflight;
 }
 
-// The folders and files listed by `bun run index`.
+async function loadVisits(ctx: ExecutionContext): Promise<Record<string, number> | undefined> {
+  if (visitsCache) {
+    if (Date.now() - visitsCache.at > VISITS_TTL_MS) ctx.waitUntil(fetchVisitsFresh(ctx));
+    return visitsCache.counts;
+  }
+  return fetchVisitsFresh(ctx);
+}
+
+async function fetchAgentVisitsFresh(ctx: ExecutionContext): Promise<Record<string, number> | undefined> {
+  if (agentVisitsInflight) return agentVisitsInflight;
+  agentVisitsInflight = visitsOf(ctx).agentCounts()
+    .then((counts) => { agentVisitsCache = { at: Date.now(), counts }; return counts; })
+    .catch((err) => { console.error("agent visit counts", err); return agentVisitsCache?.counts; })
+    .finally(() => { agentVisitsInflight = undefined; });
+  return agentVisitsInflight;
+}
+
+async function loadAgentVisits(ctx: ExecutionContext): Promise<Record<string, number>> {
+  if (agentVisitsCache) {
+    if (Date.now() - agentVisitsCache.at > VISITS_TTL_MS) ctx.waitUntil(fetchAgentVisitsFresh(ctx));
+    return agentVisitsCache.counts;
+  }
+  return (await fetchAgentVisitsFresh(ctx)) ?? {};
+}
+
+function recordAgentRead(ctx: ExecutionContext, rawPath: string): void {
+  const path = safeDecode(rawPath.trim()).replace(/^\/+/, "");
+  if (!path) return;
+  if (agentVisitsCache) agentVisitsCache.counts[path] = (agentVisitsCache.counts[path] ?? 0) + 1;
+  ctx.waitUntil(visitsOf(ctx).addAgent(path));
+}
+
+async function fetchDashboardFresh(env: Env, ctx: ExecutionContext, origin: string): Promise<StatsDashboard | undefined> {
+  if (dashboardInflight) return dashboardInflight;
+  dashboardInflight = (async () => {
+    try {
+      const live = await statsOf(ctx).dashboard(26);
+      if (live.summary.coverage.prs > 0 || live.summary.coverage.directCommits > 0) {
+        dashboardCache = { at: Date.now(), data: live };
+        return live;
+      }
+    } catch (err) {
+      console.error("stats dashboard", err);
+    }
+    try {
+      const res = await env.ASSETS.fetch(new Request(origin + "/stats.json"));
+      if (res.ok) {
+        const summary = (await res.json()) as StatsSummary;
+        const fallback: StatsDashboard = {
+          summary,
+          weekly: [],
+          presence: { online: false, status: "offline", activity: null, lastShippedAt: summary.cursor, lastLanguage: summary.languages[0]?.name ?? null, until: null },
+        };
+        dashboardCache = { at: Date.now(), data: fallback };
+        return fallback;
+      }
+    } catch {}
+    return dashboardCache?.data;
+  })().finally(() => { dashboardInflight = undefined; });
+  return dashboardInflight;
+}
+
+async function loadDashboard(env: Env, ctx: ExecutionContext, origin: string): Promise<StatsDashboard | undefined> {
+  if (dashboardCache) {
+    if (Date.now() - dashboardCache.at > DASHBOARD_TTL_MS) ctx.waitUntil(fetchDashboardFresh(env, ctx, origin));
+    return dashboardCache.data;
+  }
+  return fetchDashboardFresh(env, ctx, origin);
+}
+
+// The folders and files listed by `bun run index` (static per deploy).
 async function loadFolders(env: Env, origin: string): Promise<ListedFolder[]> {
+  if (foldersCache) return foldersCache;
   try {
     const res = await env.ASSETS.fetch(new Request(origin + "/files.json"));
-    return res.ok ? ((await res.json()) as ListedFolder[]) : [];
+    if (!res.ok) return [];
+    foldersCache = (await res.json()) as ListedFolder[];
+    return foldersCache;
   } catch {
     return [];
   }
@@ -126,8 +238,11 @@ async function loadFolders(env: Env, origin: string): Promise<ListedFolder[]> {
 
 // The paths that can be counted: every file the site lists.
 async function listed(env: Env, origin: string): Promise<Set<string>> {
+  if (listedCache) return listedCache;
   const folders = await loadFolders(env, origin);
-  return new Set(folders.flatMap((f) => f.files.map((file) => file.path)));
+  if (!folders.length) return new Set();
+  listedCache = new Set(folders.flatMap((f) => f.files.map((file) => file.path)));
+  return listedCache;
 }
 
 const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
@@ -154,22 +269,90 @@ async function countVisit(req: Request, env: Env, ctx: ExecutionContext, url: UR
   if (raw.length > MAX_VISIT_BODY) return new Response(null, { status: 413 });
   const path = safeDecode(raw.trim()).replace(/^\/+/, "");
   if (!(await listed(env, url.origin)).has(path)) return new Response(null, { status: 404 });
+  if (visitsCache) {
+    visitsCache.counts[path] = (visitsCache.counts[path] ?? 0) + 1;
+  }
   ctx.waitUntil(visitsOf(ctx).add(path));
   return new Response(null, { status: 204 });
 }
 
-// Static pages carry empty <span data-visits="path"> cells. Fill them while
-// the page streams out, so the numbers arrive with the page and never pop in.
-// A key ending in / is a folder, and gets the sum of everything in it.
+async function visitsApi(req: Request, ctx: ExecutionContext): Promise<Response> {
+  if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+  const [counts, agentCounts] = await Promise.all([
+    loadVisits(ctx).then((v) => v ?? {}),
+    loadAgentVisits(ctx),
+  ]);
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const agentTotal = Object.values(agentCounts).reduce((a, b) => a + b, 0);
+  return Response.json({ total, counts, agentTotal, agentCounts }, {
+    headers: {
+      "cache-control": "public, max-age=5, stale-while-revalidate=30",
+      "access-control-allow-origin": "*",
+    },
+  });
+}
+
+async function presenceApi(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (req.method === "GET" || req.method === "HEAD") {
+    const data = await loadDashboard(env, ctx, new URL(req.url).origin);
+    const p: PresenceState = data?.presence ?? { online: false, status: "offline", activity: null, lastShippedAt: null, lastLanguage: null, until: null };
+    return Response.json(p, {
+      headers: { "cache-control": "public, max-age=15, stale-while-revalidate=30", "access-control-allow-origin": "*" },
+    });
+  }
+  if (req.method === "POST") {
+    const denied = bearerAuthorized(req, env.STATS_INGEST_SECRET);
+    if (denied) return denied;
+    const body = (await req.json().catch(() => ({}))) as { status?: string; activity?: string; ttlSeconds?: number };
+    const updated = await statsOf(ctx).setPresence(body);
+    dashboardCache = undefined;
+    return Response.json({ ok: true, presence: updated }, { headers: { "cache-control": "no-store" } });
+  }
+  return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
+}
+
+function presenceHtml(p?: PresenceState): string {
+  if (!p) return "";
+  if (p.online) {
+    const label = p.activity ? `Online · ${p.activity}` : p.lastLanguage ? `Online · ${p.lastLanguage}` : "Online now";
+    return `<span class="pulse on" aria-hidden="true"></span>${esc(label)}`;
+  }
+  const ago = relativeTime(p.lastShippedAt);
+  if (!ago) return "";
+  return `<span class="pulse" aria-hidden="true"></span>Shipped ${esc(ago)}${p.lastLanguage ? ` · ${esc(p.lastLanguage)}` : ""}`;
+}
+
+function liveStatsHtml(s?: StatsSummary): string {
+  if (!s) return "";
+  const fmt = (v: number) => v.toLocaleString("en-US");
+  return `<li><b>${fmt(s.totals.commits)}</b> commits</li><li><b>${fmt(s.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add" title="lines added">+${fmt(s.totals.additions)}</span> <span class="del" title="lines removed">−${fmt(s.totals.deletions)}</span></li>`;
+}
+
+function latelyHtml(cards: Card[]): string {
+  const recent = cards.slice(0, 3);
+  if (!recent.length) return "";
+  const rows = recent.map((c) => {
+    const tag = c.project || c.domain || c.kind;
+    return `<li class="lately-item"><a href="/work">${esc(c.title)}</a><span class="lately-meta">${esc(tag)} · ${esc(c.date)}</span></li>`;
+  }).join("");
+  return `<section class="lately" aria-label="Shipped lately"><div class="lately-head"><span>Shipped lately</span><a href="/work">all ${cards.length} →</a></div><ul class="lately-list">${rows}</ul></section>`;
+}
+
+// Static pages carry empty <span data-visits="path"> cells, plus live slots on /.
+// Fill them while the page streams out, so numbers arrive with the page and never pop in.
 async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
-  // Ask without the browser's validators: a 304 would keep yesterday's counts on screen.
-  const res = await env.ASSETS.fetch(new Request(url, { method: req.method, headers: { accept: req.headers.get("accept") ?? "*/*" } }));
+  const isHome = url.pathname === "/" || url.pathname === "/index.html";
+  const [res, counts, dash, cards] = await Promise.all([
+    env.ASSETS.fetch(new Request(url, { method: req.method, headers: { accept: req.headers.get("accept") ?? "*/*" } })),
+    loadVisits(ctx),
+    SITE.hasStats ? loadDashboard(env, ctx, url.origin) : Promise.resolve(undefined),
+    isHome ? publicCards(env, ctx) : Promise.resolve([]),
+  ]);
   if (res.status === 404) return notFoundResponse(req, url, env);
   if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) return res;
-  const counts = await loadVisits(ctx);
   const out = new Response(res.body, res);
   out.headers.delete("etag");
-  out.headers.set("cache-control", "no-cache");
+  out.headers.set("cache-control", "public, max-age=10, stale-while-revalidate=60");
   out.headers.set("content-signal", CONTENT_SIGNAL);
   out.headers.set("content-security-policy", CSP);
   out.headers.set("x-frame-options", "DENY");
@@ -177,13 +360,25 @@ async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: UR
   out.headers.set("x-content-type-options", "nosniff");
   out.headers.set("link", `</llms.txt>; rel="describedby"; type="text/markdown"`);
   out.headers.append("vary", "Accept, User-Agent");
-  if (!counts) return out;
-  const total = (key: string) => key.endsWith("/")
-    ? Object.entries(counts).reduce((sum, [path, n]) => (path.startsWith(key) ? sum + n : sum), 0)
-    : counts[key] ?? 0;
-  return new HTMLRewriter()
-    .on("[data-visits]", { element: (el) => { el.setInnerContent(total(el.getAttribute("data-visits") ?? "").toLocaleString("en-US")); } })
-    .transform(out);
+
+  const rw = new HTMLRewriter();
+  if (counts) {
+    const total = (key: string) => key.endsWith("/")
+      ? Object.entries(counts).reduce((sum, [path, n]) => (path.startsWith(key) ? sum + n : sum), 0)
+      : counts[key] ?? 0;
+    rw.on("[data-visits]", { element: (el) => { el.setInnerContent(total(el.getAttribute("data-visits") ?? "").toLocaleString("en-US")); } });
+  }
+  const pHtml = presenceHtml(dash?.presence);
+  if (pHtml) rw.on("[data-presence]", { element: (el) => { el.setInnerContent(pHtml, { html: true }); } });
+  const sHtml = liveStatsHtml(dash?.summary);
+  if (sHtml) rw.on("[data-stats]", { element: (el) => { el.setInnerContent(sHtml, { html: true }); } });
+  if (isHome) {
+    const lHtml = latelyHtml(cards);
+    rw.on("[data-lately]", {
+      element: (el) => { if (lHtml) el.replace(lHtml, { html: true }); else el.remove(); },
+    });
+  }
+  return rw.transform(out);
 }
 
 // ---------- responses ----------
@@ -365,7 +560,7 @@ async function notFoundResponse(req: Request, url: URL, env: Env): Promise<Respo
 }
 
 // Serve skill files under /.well-known/(agent-skills|skills)/<name>/<file> from /skills/<name>/<file>.
-async function wellKnownSkill(req: Request, url: URL, env: Env, rel: string): Promise<Response> {
+async function wellKnownSkill(req: Request, url: URL, env: Env, ctx: ExecutionContext, rel: string): Promise<Response> {
   let decoded: string;
   try { decoded = decodeURIComponent(rel); } catch { return new Response("Bad request", { status: 400 }); }
   if (decoded.includes("\\") || !/^[a-z0-9-]+\/.+$/.test(decoded) || decoded.split("/").includes("..")) {
@@ -375,6 +570,7 @@ async function wellKnownSkill(req: Request, url: URL, env: Env, rel: string): Pr
   if (!target.pathname.startsWith("/skills/")) return new Response("Not found", { status: 404 });
   const res = await env.ASSETS.fetch(new Request(target));
   if (!res.ok) return res;
+  if (req.method === "GET") recordAgentRead(ctx, `skills/${decoded}`);
   if (decoded.endsWith(".md")) return mdReply(req, await res.text(), { headers: { "access-control-allow-origin": "*" } });
   return new Response(req.method === "HEAD" ? null : res.body, {
     headers: {
@@ -396,19 +592,28 @@ export default {
         return handleMcp(req, env, url, SITE, {
           getStats: () => statsOf(ctx).summary(),
           getVisits: () => visitsOf(ctx).counts(),
+          getAgentVisits: () => visitsOf(ctx).agentCounts(),
+          onAgentRead: (p) => recordAgentRead(ctx, p),
+          getWorkCards: () => publicCards(env, ctx),
         });
       }
       if (path === "/visit") return countVisit(req, env, ctx, url);
+      if (path === "/api/visits") return visitsApi(req, ctx);
+      if (path === "/api/presence") return presenceApi(req, env, ctx);
       if (path === "/api/stats/summary") return statsSummary(req, ctx);
       if (path === "/api/stats/cursor") return statsCursor(req, env, ctx);
       if (path === "/api/stats/ingest") return statsIngest(req, env, ctx, url);
       if (path === "/api/stats/webhook") return statsWebhook(req, env, ctx);
       if (path.startsWith("/api/admin/")) return adminApi(path, req, env, ctx, url);
-      if (path === "/work" && hasWork(env)) return htmlReply(req, await workPage(env));
+      if (path === "/voice/check") return voiceCheckResponse(req, url);
+      if (isRead && path === "/stats") return statsResponse(req, url, env, ctx);
+      if (isRead && path === "/work") return workResponse(req, url, env, ctx);
+      if (isRead && path === "/agents/bundle.md") return agentsBundleResponse(req, url, env, ctx);
       if ((path === "/review" || path.startsWith("/review/")) && hasReview(env)) {
         if (!(await accessVerified(req, env))) return new Response("Forbidden", { status: 403 });
         if (req.method === "POST") {
           if (!isSameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
+          publicCardsCache = undefined;
           return decide(path, url, req, env);
         }
         return htmlReply(req, await reviewPage(env, url.searchParams.get("msg")));
@@ -417,7 +622,7 @@ export default {
         if (path === "/feed.xml") return feedResponse(req, url, env);
         if (path === "/search") return searchResponse(req, url, env);
         const skillMatch = path.match(/^\/\.well-known\/(?:agent-skills|skills)\/(.+)$/);
-        if (skillMatch && skillMatch[1] !== "index.json") return wellKnownSkill(req, url, env, skillMatch[1]);
+        if (skillMatch && skillMatch[1] !== "index.json") return wellKnownSkill(req, url, env, ctx, skillMatch[1]);
         if (path === "/" && wantsMarkdown(req)) return llmsResponse(req, url, env);
         if (isTerminalClient(req)) {
           const seg = path === "/" ? "" : path.slice(1);
@@ -427,7 +632,7 @@ export default {
           }
         }
       }
-      if (path.endsWith(".md")) return markdownPage(req, url, env);
+      if (path.endsWith(".md")) return markdownPage(req, url, env, ctx);
       if (isRead) return withVisits(req, env, ctx, url);
       return env.ASSETS.fetch(req);
     } catch (err) {
@@ -728,7 +933,7 @@ async function accessVerified(req: Request, env: Env): Promise<boolean> {
 
 // ---------- private repo & review ----------
 
-function gh(env: ReviewEnv, path: string, accept = "application/vnd.github+json"): Promise<Response> {
+function gh(env: RepoEnv, path: string, accept = "application/vnd.github+json"): Promise<Response> {
   return fetch(`${env.GITHUB_API ?? "https://api.github.com"}/repos/${env.WORKLOG_REPO}${path}`, {
     headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept, "user-agent": `${SITE.host}-review`, "x-github-api-version": "2022-11-28" },
   });
@@ -736,7 +941,7 @@ function gh(env: ReviewEnv, path: string, accept = "application/vnd.github+json"
 
 type CardRef = { path: string; sha: string };
 
-async function cardPaths(env: ReviewEnv): Promise<Map<string, CardRef>> {
+async function cardPaths(env: RepoEnv): Promise<Map<string, CardRef>> {
   const res = await gh(env, "/git/trees/main?recursive=1");
   if (res.status === 404 || res.status === 409) return new Map(); // missing or empty repo
   if (!res.ok) throw new Error(`GitHub tree: ${res.status}`);
@@ -749,7 +954,7 @@ async function cardPaths(env: ReviewEnv): Promise<Map<string, CardRef>> {
   return out;
 }
 
-async function readCard(env: ReviewEnv, path: string, sha?: string): Promise<Card> {
+async function readCard(env: RepoEnv, path: string, sha?: string): Promise<Card> {
   const cache = typeof caches !== "undefined" ? caches.default : undefined;
   const cacheKey = sha && /^[0-9a-f]{40}$/.test(sha) ? new Request(`https://card-cache.internal/${sha}`) : undefined;
   if (cache && cacheKey) {
@@ -779,6 +984,49 @@ async function decisions(env: WorkEnv): Promise<Map<string, Decision>> {
 }
 
 const approved = (env: WorkEnv): Promise<Card[]> => env.WORK.get<Card[]>(APPROVED_KEY, "json").then((v) => v ?? []);
+
+// Show worklog cards by default without manual approval, while still blocking any
+// card that trips hard privacy rules (keys, tokens, emails, private IPs) or was explicitly rejected.
+async function fetchPublicCardsFresh(env: Env): Promise<Card[]> {
+  if (publicCardsInflight) return publicCardsInflight;
+  publicCardsInflight = (async () => {
+    try {
+      if (hasRepo(env)) {
+        const [paths, done] = await Promise.all([
+          cardPaths(env),
+          hasWork(env) ? decisions(env) : Promise.resolve(new Map<string, Decision>()),
+        ]);
+        const visibleRefs = [...paths].filter(([id]) => done.get(id) !== "rejected");
+        const loaded = await Promise.all(visibleRefs.map(([, ref]) => readCard(env, ref.path, ref.sha).catch(() => null)));
+        const safe = loaded
+          .filter((c): c is Card => Boolean(c) && scanCardDetailed(c).blocks.length === 0)
+          .sort((a, b) => b.date.localeCompare(a.date));
+        publicCardsCache = { at: Date.now(), cards: safe };
+        return safe;
+      }
+      if (hasWork(env)) {
+        const list = await approved(env);
+        publicCardsCache = { at: Date.now(), cards: list };
+        return list;
+      }
+    } catch (err) {
+      console.error("public cards", err);
+      if (hasWork(env)) {
+        try { return await approved(env); } catch {}
+      }
+    }
+    return publicCardsCache?.cards ?? [];
+  })().finally(() => { publicCardsInflight = undefined; });
+  return publicCardsInflight;
+}
+
+async function publicCards(env: Env, ctx?: ExecutionContext): Promise<Card[]> {
+  if (publicCardsCache) {
+    if (ctx && Date.now() - publicCardsCache.at > CARDS_TTL_MS) ctx.waitUntil(fetchPublicCardsFresh(env));
+    return publicCardsCache.cards;
+  }
+  return fetchPublicCardsFresh(env);
+}
 
 async function decide(path: string, url: URL, req: Request, env: ReviewEnv): Promise<Response> {
   const m = path.match(/^\/review\/([0-9a-f]{12})\/(approve|reject|undo)$/);
@@ -852,41 +1100,253 @@ ${pendingHtml}
 ${decidedHtml ? `<details><summary>Decided (${live.length + rejected.length})</summary><ul class="plain">${decidedHtml}</ul></details>` : ""}`, true);
 }
 
-async function workPage(env: WorkEnv): Promise<string> {
-  const cards = await approved(env);
-  if (!cards.length) return layout("Work", `<p class="muted">Nothing here yet.</p>`);
+function workTelemetryLine(cards: Card[]): string {
+  const parts: string[] = [`${cards.length} ${cards.length === 1 ? "session" : "sessions"}`];
+  const secs = cards.reduce((s, c) => s + (c.source?.active_seconds ?? c.source?.duration_seconds ?? 0), 0);
+  if (secs > 0) parts.push(`${formatDuration(secs)} active`);
+  const turns = cards.map((c) => c.source?.turns ?? 0).filter((n) => n > 0).sort((a, b) => a - b);
+  if (turns.length) parts.push(`median ${turns[Math.floor(turns.length / 2)]} turns`);
+  let totalTok = 0, cacheRead = 0;
+  for (const c of cards) {
+    const t = c.source?.tokens;
+    if (!t) continue;
+    totalTok += (t.input ?? 0) + (t.output ?? 0) + (t.cache_read ?? 0) + (t.cache_write ?? 0);
+    cacheRead += t.cache_read ?? 0;
+  }
+  if (totalTok > 0) {
+    const pct = Math.round((cacheRead / totalTok) * 100);
+    parts.push(`${formatTokens(totalTok)} tokens${pct > 0 ? ` (${pct}% cached)` : ""}`);
+  }
+  return `<p class="telemetry">${esc(parts.join(" · "))}</p>`;
+}
+
+async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const all = await publicCards(env, ctx);
+  const tech = (url.searchParams.get("tech") ?? "").trim().slice(0, 64);
+  const kind = (url.searchParams.get("kind") ?? "").trim().slice(0, 64);
+  const project = (url.searchParams.get("project") ?? "").trim().slice(0, 64);
+  const tLow = tech.toLowerCase(), kLow = kind.toLowerCase(), pLow = project.toLowerCase();
+
+  const cards = all.filter((c) => {
+    if (kLow && c.kind.toLowerCase() !== kLow) return false;
+    if (pLow && (c.project ?? "").toLowerCase() !== pLow) return false;
+    if (tLow) {
+      const stack = [...(c.skills ?? []), ...(c.languages ?? []), ...(c.libraries ?? []), ...(c.tools ?? [])];
+      if (!stack.some((s) => s.toLowerCase() === tLow)) return false;
+    }
+    return true;
+  });
+
+  if (wantsMarkdown(req) || isTerminalClient(req)) {
+    const lines = [`# Work`, ""];
+    if (tech || kind || project) lines.push(`Filter: ${[tech && `tech=${tech}`, kind && `kind=${kind}`, project && `project=${project}`].filter(Boolean).join(", ")}`, "");
+    lines.push(`${cards.length} of ${all.length} sessions`, "");
+    for (const c of cards.slice(0, 50)) {
+      lines.push(`- **${c.title}** (${c.date}${c.project ? ` · ${c.project}` : ""} · ${c.kind})`);
+      const lead = c.takeaway || c.summary || c.result || "";
+      if (lead) lines.push(`  ${lead}`);
+    }
+    return mdReply(req, lines.join("\n") + "\n", {
+      contentType: isTerminalClient(req) ? "text/plain; charset=utf-8" : "text/markdown; charset=utf-8",
+      vary: "Accept, User-Agent",
+    });
+  }
+
+  if (!all.length) {
+    return htmlReply(req, layout("Work", `<p class="muted">Nothing here yet.</p>`), { cache: "public, max-age=30, stale-while-revalidate=60", vary: "Accept, User-Agent" });
+  }
 
   const count = (key: "libraries" | "tools" | "skills" | "languages") => {
     const m = new Map<string, number>();
-    for (const c of cards) for (const x of c[key] ?? []) m.set(x, (m.get(x) ?? 0) + 1);
+    for (const c of all) for (const x of c[key] ?? []) m.set(x, (m.get(x) ?? 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
   const stack = (["skills", "languages", "libraries", "tools"] as const)
     .map((k) => {
       const items = count(k);
-      return items.length ? `<p><strong>${k}</strong> ${items.map(([n, c]) => `<span class="chip">${esc(n)}${c > 1 ? ` ×${c}` : ""}</span>`).join(" ")}</p>` : "";
+      return items.length
+        ? `<p><strong>${k}</strong> ${items.map(([n, c]) => {
+            const active = tLow === n.toLowerCase();
+            const href = active ? "/work" : `/work?tech=${encodeURIComponent(n)}`;
+            return `<a class="chip${active ? " active" : ""}" href="${href}">${esc(n)}${c > 1 ? ` ×${c}` : ""}</a>`;
+          }).join(" ")}</p>`
+        : "";
     })
     .join("");
+
+  const filterNote = tech || kind || project
+    ? `<p class="muted">Filtered by <strong>${esc(tech || kind || project)}</strong> (${cards.length} of ${all.length}). <a href="/work">Clear filter</a></p>`
+    : "";
 
   const byMonth = new Map<string, Card[]>();
   for (const c of cards) {
     const m = c.date.slice(0, 7);
     byMonth.set(m, [...(byMonth.get(m) ?? []), c]);
   }
-  const timeline = [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c, false)}</article>`).join("\n")}`).join("\n");
+  const timeline = cards.length
+    ? [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c, false)}</article>`).join("\n")}`).join("\n")
+    : `<p class="muted">No sessions matched that filter.</p>`;
 
-  return layout("Work", `<p class="muted">Things ${esc(SITE.name)} has been building, exploring, and learning across AI sessions.</p>
+  const page = layout("Work", `<p class="muted">Live log of what ${esc(SITE.name)} has been building, published automatically after privacy checks.</p>
+${workTelemetryLine(cards)}
+${filterNote}
 <section class="stack">${stack}</section>
 ${timeline}`);
+  return htmlReply(req, page, { cache: "public, max-age=30, stale-while-revalidate=120", vary: "Accept, User-Agent" });
+}
+
+async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const [dash, humanCounts, agentCounts] = await Promise.all([
+    loadDashboard(env, ctx, url.origin),
+    loadVisits(ctx).then((v) => v ?? {}),
+    loadAgentVisits(ctx),
+  ]);
+  if (!dash) return htmlReply(req, layout("Stats", `<p class="muted">Stats haven't been counted yet.</p>`), { status: 404 });
+
+  const { summary, weekly, presence } = dash;
+  const humanTotal = Object.values(humanCounts).reduce((a, b) => a + b, 0);
+  const agentTotal = Object.values(agentCounts).reduce((a, b) => a + b, 0);
+
+  if (isTerminalClient(req)) {
+    const color = !url.searchParams.has("plain") && !req.headers.has("no-color");
+    const text = renderStatsTerminal(summary, weekly, humanTotal, agentTotal, presence, SITE.host, color);
+    return new Response(req.method === "HEAD" ? null : text, {
+      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=30", vary: "Accept, User-Agent", "content-signal": CONTENT_SIGNAL },
+    });
+  }
+
+  if (wantsMarkdown(req)) {
+    const lines = [
+      `# Stats`,
+      "",
+      `Status: ${presence.online ? "Online now" : `Last shipped ${relativeTime(presence.lastShippedAt) || "recently"}`}`,
+      `Commits: ${summary.totals.commits.toLocaleString("en-US")}`,
+      `Pull requests merged: ${summary.pullRequests.totals.merged.toLocaleString("en-US")}`,
+      `Lines: +${summary.totals.additions.toLocaleString("en-US")} / -${summary.totals.deletions.toLocaleString("en-US")}`,
+      `Projects: ${summary.totals.projects} · Active weeks: ${summary.totals.activeWeeks}`,
+      `Reads: ${humanTotal.toLocaleString("en-US")} human visits · ${agentTotal.toLocaleString("en-US")} agent reads`,
+      "",
+      `## By year`,
+      ...summary.years.map((y) => `- ${y.year}: ${y.commits.toLocaleString("en-US")} commits (+${y.additions.toLocaleString("en-US")} / -${y.deletions.toLocaleString("en-US")})`),
+    ];
+    return mdReply(req, lines.join("\n") + "\n", { vary: "Accept, User-Agent" });
+  }
+
+  const prByYear = new Map(summary.pullRequests.years.map((y) => [y.year, y.merged]));
+  const points = weekly.length >= 3 ? weeklyToPoints(weekly) : yearlyToPoints(summary);
+  const chartTitle = weekly.length >= 3
+    ? `Recent ${weekly.length} active weeks: commits, pull requests, and lines changed`
+    : `Yearly commits, pull requests, and lines changed`;
+  const chartSvg = multiAxisChartSvg(points, chartTitle);
+
+  const fmt = (v: number) => v.toLocaleString("en-US");
+  const rows = [...summary.years].reverse().map((y) =>
+    `<tr><td>${y.year}</td><td>${fmt(y.commits)}</td><td>${fmt(prByYear.get(y.year) ?? 0)}</td><td class="add">+${fmt(y.additions)}</td><td class="del">−${fmt(y.deletions)}</td></tr>`,
+  ).join("");
+
+  const pBadge = presenceHtml(presence);
+  const body = `${pBadge ? `<p class="presence">${pBadge}</p>` : ""}
+<ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li><li><b>${fmt(summary.totals.projects)}</b> projects</li><li><b>${fmt(summary.totals.activeWeeks)}</b> active weeks</li></ul>
+<h2>${weekly.length >= 3 ? "Recent activity" : "Activity by year"}</h2>
+${chartSvg}
+<h2>Human visits vs. agent reads</h2>
+${audienceSplitHtml(humanTotal, agentTotal)}
+<h2>Languages</h2>
+${languageBarsHtml(summary.languages)}
+<h2>By year</h2>
+<table class="stats-table"><thead><tr><th>Year</th><th>Commits</th><th>PRs merged</th><th>Added</th><th>Removed</th></tr></thead><tbody>${rows}</tbody></table>
+<p class="muted">How this is counted: updated live from GitHub webhooks and periodic sync into a single SQLite ledger. Lockfiles, generated files, and forks are stripped out, pre-squash commits on merged pull requests are preserved, and repository names are hashed before storage.</p>`;
+
+  return htmlReply(req, layout("Stats", body), {
+    cache: "public, max-age=30, stale-while-revalidate=120",
+    vary: "Accept, User-Agent",
+  });
+}
+
+async function voiceCheckResponse(req: Request, url: URL): Promise<Response> {
+  let text = url.searchParams.get("text") ?? "";
+  if (req.method === "POST") {
+    const ct = req.headers.get("content-type") ?? "";
+    if (ct.includes("application/json")) {
+      const body = (await req.json().catch(() => ({}))) as { text?: unknown };
+      text = typeof body.text === "string" ? body.text : "";
+    } else if (ct.includes("application/x-www-form-urlencoded")) {
+      const fd = await req.formData().catch(() => null);
+      text = String(fd?.get("text") ?? "");
+    } else {
+      text = await req.text();
+    }
+  }
+  const report = text.trim() ? checkVoice(text) : null;
+  const accept = (req.headers.get("accept") ?? "").toLowerCase();
+  if (accept.includes("application/json") && !accept.includes("text/html")) {
+    return Response.json(report ?? { ok: true, count: 0, hits: [] }, { headers: { "cache-control": "no-store" } });
+  }
+  if (wantsMarkdown(req) && report) {
+    const lines = [
+      report.ok ? "# Voice check: clean" : `# Voice check: ${report.count} ${report.count === 1 ? "issue" : "issues"}`,
+      "",
+      ...report.hits.map((h) => `- **${h.rule}** (\`${h.match}\`): ${h.tip}`),
+    ];
+    return mdReply(req, lines.join("\n") + "\n", { vary: "Accept" });
+  }
+
+  const resultHtml = !report ? ""
+    : report.ok
+      ? `<p class="msg">Looks clean. Zero rule violations found.</p>`
+      : `<p class="msg">${report.count} ${report.count === 1 ? "thing" : "things"} to tighten:</p>
+<div class="voice-preview">${report.highlightedHtml}</div>
+<ul>${report.hits.map((h) => `<li><strong>${esc(h.rule)}</strong> (<code>${esc(h.match)}</code>): ${esc(h.tip)}</li>`).join("")}</ul>`;
+
+  const body = `<p class="muted">Checks text against <a href="/agents/voice.md">voice.md</a> (no em dashes, no semicolons, no acronyms, no jargon or hype). Runs locally with zero model calls.</p>
+<form method="post" action="/voice/check" class="voice-form">
+  <label class="visually-hidden" for="voice-input">Text to check</label>
+  <textarea id="voice-input" name="text" rows="6" placeholder="Paste a draft here...">${esc(text)}</textarea>
+  <button type="submit">Check voice</button>
+</form>
+${resultHtml}`;
+  return htmlReply(req, layout("Voice check", body, true), { cache: "no-store", vary: "Accept" });
+}
+
+async function agentsBundleResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const folders = await loadFolders(env, url.origin);
+  const agents = folders.find((f) => f.name === "agents");
+  if (!agents?.files.length) return new Response("Not found", { status: 404 });
+  const parts = await Promise.all(
+    agents.files.map(async (f) => {
+      const res = await env.ASSETS.fetch(new Request(`${url.origin}/${f.path}`));
+      if (!res.ok) return "";
+      const { body } = splitFrontMatter(await res.text());
+      return `<!-- ${f.path} -->\n${body.trim()}`;
+    }),
+  );
+  if (req.method === "GET") recordAgentRead(ctx, "agents/bundle.md");
+  const bundled = `# ${SITE.host} agent rules\n\n` + parts.filter(Boolean).join("\n\n---\n\n") + "\n";
+  return mdReply(req, bundled, {
+    headers: { "cache-control": "public, max-age=300, stale-while-revalidate=86400", "access-control-allow-origin": "*" },
+  });
 }
 
 // ---------- markdown ----------
 
-async function markdownPage(req: Request, url: URL, env: Env): Promise<Response> {
+async function markdownPage(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
   const rendered = wantsHtml(req, url);
+  if (rendered) {
+    const cached = markdownCache.get(url.pathname);
+    if (cached) {
+      return htmlReply(req, cached, {
+        cache: "public, max-age=60, stale-while-revalidate=86400",
+        vary: "Accept",
+        headers: { "x-rendered": "markdown", link: `<${url.pathname}?raw>; rel="alternate"; type="text/markdown"` },
+      });
+    }
+  }
   // For HTML, fetch the file without the browser's If-None-Match / If-Modified-Since:
   // those validate the raw file, and a 304 would keep a cached plain-text copy on screen.
-  const res = await env.ASSETS.fetch(rendered ? new Request(url.origin + url.pathname) : req);
+  const [res, bl] = await Promise.all([
+    env.ASSETS.fetch(rendered ? new Request(url.origin + url.pathname) : req),
+    rendered ? backlinks(env, url) : Promise.resolve(""),
+  ]);
   if (!res.ok) {
     if (res.status === 404 && (req.method === "GET" || req.method === "HEAD")) return notFoundResponse(req, url, env);
     const out = new Response(res.body, res);
@@ -895,6 +1355,9 @@ async function markdownPage(req: Request, url: URL, env: Env): Promise<Response>
   }
   const raw = await res.text();
   if (!rendered) {
+    if (req.method === "GET" && (wantsMarkdown(req) || isTerminalClient(req))) {
+      recordAgentRead(ctx, url.pathname);
+    }
     // Clients asking for text/markdown get text/markdown; browsers clicking ?raw get text/plain so it renders inline.
     return mdReply(req, raw, {
       status: res.status,
@@ -904,8 +1367,8 @@ async function markdownPage(req: Request, url: URL, env: Env): Promise<Response>
     });
   }
   const page = renderMarkdown(raw, url.pathname, SITE.host);
-  const body = `<article class="prose">${page.html}</article>
-${await backlinks(env, url)}<p class="raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
+  const extra = url.pathname === "/agents/voice.md" ? voiceScratchpadHtml() : "";
+  const body = `<article class="prose">${page.html}</article>${extra}${bl}<p class="raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
   const html = workerPage(page.title, body, {
     description: page.description,
     canonical: `${SITE.origin}${url.pathname}`,
@@ -913,8 +1376,9 @@ ${await backlinks(env, url)}<p class="raw"><a href="${esc(url.pathname)}?raw">Vi
     mainClass: "note",
     alternateMd: `${url.pathname}?raw`,
   });
+  if (markdownCache.size < 100) markdownCache.set(url.pathname, html);
   return htmlReply(req, html, {
-    cache: "no-cache",
+    cache: "public, max-age=60, stale-while-revalidate=86400",
     vary: "Accept",
     headers: { "x-rendered": "markdown", link: `<${url.pathname}?raw>; rel="alternate"; type="text/markdown"` },
   });
@@ -1034,7 +1498,7 @@ function workerPage(
   body: string,
   opts: { description?: string; canonical: string; crumbs: string; mainClass?: string; noindex?: boolean; alternateMd?: string },
 ): string {
-  return renderPage({ ...opts, site: SITE, title: `${title} · ${SITE.name}`, body, script: SCRIPT });
+  return renderPage({ ...opts, site: SITE, title: `${title} · ${SITE.name}`, body, script: SCRIPT, style: STYLE });
 }
 
 function layout(title: string, body: string, noindex = false): string {

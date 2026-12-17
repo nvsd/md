@@ -227,22 +227,64 @@ for (const f of folders) {
 	f.updated = latestDate(f.items);
 }
 
-// ---------- client bundle and src/site.gen.ts ----------
+// ---------- client & CSS bundles and src/site.gen.ts ----------
 
-// The client script, named by its content so it can be cached for good.
-const out = await Bun.build({ entrypoints: [join(root, "client/site.ts")], minify: true, target: "browser", format: "esm" });
-if (!out.success) throw new AggregateError(out.logs, "client build failed");
-const code = await out.outputs[0].text();
-const hash = new Bun.CryptoHasher("sha256").update(code).digest("hex").slice(0, 10);
+// Lossless CSS minifier that preserves modern CSS (light-dark(), @view-transition, @starting-style, nesting, calc(), data URIs).
+function minifyCss(src) {
+	const saved = [];
+	const out = src
+		.replace(/\/\*[\s\S]*?\*\/|url\((?:"[^"]*"|'[^']*'|[^)]*)\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) =>
+			m.startsWith("/*") ? "" : `\u0000${saved.push(m) - 1}\u0000`,
+		)
+		.replace(/\s+/g, " ")
+		.replace(/\s*([{};,>~])\s*/g, "$1")
+		.replace(/:\s+/g, ":")
+		.replace(/;}/g, "}")
+		.trim();
+	return out.replace(/\u0000(\d+)\u0000/g, (_, i) => saved[Number(i)]);
+}
+
+// The client script + lazy chunks, named by content so browsers cache them forever.
 const jsDir = join(pub, "js");
-if (existsSync(jsDir)) for (const f of readdirSync(jsDir)) if (/^site\.[0-9a-f]+\.js$/.test(f)) rmSync(join(jsDir, f));
-await Bun.write(join(jsDir, `site.${hash}.js`), code);
-const SCRIPT = `/js/site.${hash}.js`;
+if (existsSync(jsDir)) for (const f of readdirSync(jsDir)) if (f.endsWith(".js")) rmSync(join(jsDir, f));
+async function buildJs(name, define) {
+	const res = await Bun.build({
+		entrypoints: [join(root, `client/${name}.ts`)],
+		minify: true,
+		target: "browser",
+		format: "esm",
+		external: ["/js/*"],
+		...(define ? { define } : {}),
+	});
+	if (!res.success) throw new AggregateError(res.logs, `client build failed: ${name}`);
+	const text = await res.outputs[0].text();
+	const h = new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, 10);
+	const file = `${name}.${h}.js`;
+	await Bun.write(join(jsDir, file), text);
+	return `/js/${file}`;
+}
+const [PEEK, REVIEW, WEBMCP, SEARCH] = await Promise.all([buildJs("peek"), buildJs("review"), buildJs("webmcp"), buildJs("search")]);
+const SCRIPT = await buildJs("site", {
+	__PEEK__: JSON.stringify(PEEK),
+	__REVIEW__: JSON.stringify(REVIEW),
+	__WEBMCP__: JSON.stringify(WEBMCP),
+	__SEARCH__: JSON.stringify(SEARCH),
+});
+
+// The stylesheet, minified and named by its content so browsers cache it forever.
+const cssMin = minifyCss(readFileSync(join(pub, "style.css"), "utf8"));
+const cssHash = new Bun.CryptoHasher("sha256").update(cssMin).digest("hex").slice(0, 10);
+const cssDir = join(pub, "css");
+if (existsSync(cssDir)) for (const f of readdirSync(cssDir)) if (/^style\.[0-9a-f]+\.css$/.test(f)) rmSync(join(cssDir, f));
+await Bun.write(join(cssDir, `style.${cssHash}.css`), cssMin);
+const STYLE = `/css/style.${cssHash}.css`;
+
 writeFileSync(
 	join(root, "src/site.gen.ts"),
 	`// Written by \`bun run index\`: what every page links, so the Worker's pages match the built ones.
 import type { SiteConfig } from "./shared";
 export const SCRIPT = ${JSON.stringify(SCRIPT)};
+export const STYLE = ${JSON.stringify(STYLE)};
 export const SITE: SiteConfig = ${JSON.stringify(SITE, null, 2)};
 `,
 );
@@ -253,7 +295,7 @@ const statsPath = join(pub, "stats.json");
 const stats = hasStats ? JSON.parse(readFileSync(statsPath, "utf8")) : null;
 // Until the totals have been counted the header simply has no stats line.
 const statsLine = stats
-	? `<ul class="stats"><li><b>${n(stats.totals.commits)}</b> commits</li><li><b>${n(stats.pullRequests?.totals?.merged ?? 0)}</b> pull requests merged</li><li class="diff"><span class="add" title="lines added">+${n(stats.totals.additions)}</span> <span class="del" title="lines removed">−${n(stats.totals.deletions)}</span></li></ul>`
+	? `<a class="stats-link" href="/stats"><ul class="stats" data-stats><li><b>${n(stats.totals.commits)}</b> commits</li><li><b>${n(stats.pullRequests?.totals?.merged ?? 0)}</b> pull requests merged</li><li class="diff"><span class="add" title="lines added">+${n(stats.totals.additions)}</span> <span class="del" title="lines removed">−${n(stats.totals.deletions)}</span></li></ul></a>`
 	: "";
 
 function renderAvatar(avatar) {
@@ -271,10 +313,8 @@ function renderAvatar(avatar) {
 			const sources = avatar.sources
 				.filter((s) => s && s.type && s.srcset)
 				.map((s) => `<source type="${esc(String(s.type))}" srcset="${esc(String(s.srcset))}">`)
-				.join("\n        ");
-			if (sources) {
-				return `<picture>\n        ${sources}\n        ${img}\n      </picture>`;
-			}
+				.join("");
+			if (sources) return `<picture>${sources}${img}</picture>`;
 		}
 		return img;
 	}
@@ -288,26 +328,27 @@ const buildingLine = siteBuilding.length
 			const sw = b.swatches.length
 				? `<span class="sw" aria-hidden="true">${b.swatches.map((c) => `<i style="background:${esc(c)}"></i>`).join("")}</span>`
 				: "";
-			return `<a href="${esc(b.url)}">${sw}${esc(b.name)}</a>`;
+			const note = b.summary ? `<span class="bnote">${esc(b.summary)}</span>` : "";
+			return `<a href="${esc(b.url)}">${sw}${esc(b.name)}${note}</a>`;
 		})
 		.join("")}</p>`
 	: "";
 
-const whoLines = [`<h1>${esc(SITE.name)}</h1>`, statsLine, buildingLine].filter(Boolean);
+const whoLines = [
+	`<div class="who-head"><h1>${esc(SITE.name)}</h1><span class="presence" data-presence></span></div>`,
+	statsLine,
+	buildingLine,
+].filter(Boolean);
 const introAttr = avatarHtml ? "" : ` style="grid-template-columns:1fr"`;
-const INTRO = `<header class="intro"${introAttr}>${avatarHtml ? `\n      ${avatarHtml}` : ""}
-      <div class="who">
-        ${whoLines.join("\n        ")}
-      </div>
-    </header>`;
+const INTRO = `<header class="intro"${introAttr}>${avatarHtml}<div class="who">${whoLines.join("")}</div></header>`;
 
 const SEARCH_FORM = searchForm({ host: SITE.host });
 const COLS = `<div class="cols" aria-hidden="true"><span>Name</span><span>Created</span><span>Updated</span><span>Visits</span></div>`;
-const TW = `<svg class="tw" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 1.5 7 5 3.5 8.5"/></svg>`;
+const TW = `<i class="tw" aria-hidden="true"></i>`;
 
 const short = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const date = (cls, d, label) => d
-	? `<time class="n ${cls}" datetime="${d}"><span class="visually-hidden">${label} </span><span class="long">${d}</span><span class="short" aria-hidden="true">${short(d)}</span></time>`
+	? `<time class="n ${cls}" datetime="${d}" data-s="${short(d)}" aria-label="${label} ${d}">${d}</time>`
 	: `<span class="n ${cls}"></span>`;
 // The Worker writes the count in as it serves the page. A folder's count is the sum of its files.
 const visits = (key) => `<span class="n v" data-visits="${esc(key)}"></span>`;
@@ -334,10 +375,7 @@ const fileRow = (it) => `<li><a class="file" href="/${esc(it.path)}"><span class
 	it.tags.length ? `<p class="tags">${it.tags.map((l) => `<a href="/labels/${esc(l)}/">${esc(labelText(l))}</a>`).join("")}</p>` : ""
 }</li>`;
 
-const folderRow = (f) => `<details class="folder" open><summary class="dir">${TW}<span class="dname">${esc(f.name)}/</span>${cells(f, `${f.name}/`)}</summary><ul class="files">
-          ${f.items.slice(0, NEWEST).map((it) => nameRow(it, f.name)).join("\n          ")}
-          <li><a class="more" href="/${esc(f.name)}/">show more<span class="visually-hidden"> in ${esc(f.name)}/</span><span class="arr" aria-hidden="true">→</span></a></li>
-        </ul></details>`;
+const folderRow = (f) => `<details class="folder" open><summary class="dir">${TW}<span class="dname">${esc(f.name)}/</span>${cells(f, `${f.name}/`)}</summary><ul class="files">${f.items.slice(0, NEWEST).map((it) => nameRow(it, f.name)).join("")}<li><a class="more" href="/${esc(f.name)}/">show more<span class="visually-hidden"> in ${esc(f.name)}/</span><span class="arr" aria-hidden="true">→</span></a></li></ul></details>`;
 
 const listPage = ({ title, about, canonical, crumbs, heading, lede, body }) => renderPage({
 	site: SITE,
@@ -346,17 +384,15 @@ const listPage = ({ title, about, canonical, crumbs, heading, lede, body }) => r
 	canonical,
 	crumbs,
 	script: SCRIPT,
+	style: STYLE,
 	body: [
 		INTRO,
 		`<h2 class="ftitle">${heading}</h2>`,
 		lede ? `<p class="lede">${lede}</p>` : "",
 		body,
-	].filter(Boolean).join("\n    "),
+	].filter(Boolean).join(""),
 });
-const fileTable = (items) => `${COLS}
-    <ul class="files flat">
-      ${items.map(fileRow).join("\n      ")}
-    </ul>`;
+const fileTable = (items) => `${COLS}<ul class="files flat">${items.map(fileRow).join("")}</ul>`;
 
 // ---------- homepage ----------
 
@@ -407,7 +443,7 @@ const OG = [
 		]
 		: []),
 	`<script type="application/ld+json">${JSON.stringify(personJsonLd)}</script>`,
-].join("\n  ");
+].join("");
 
 writeFileSync(join(pub, "index.html"), renderPage({
 	site: SITE,
@@ -416,13 +452,9 @@ writeFileSync(join(pub, "index.html"), renderPage({
 	canonical: `${SITE.origin}/`,
 	crumbs: crumbHere(SITE.host, true),
 	script: SCRIPT,
+	style: STYLE,
 	extraHead: OG,
-	body: `${INTRO}
-    ${SEARCH_FORM}
-    ${COLS}
-    <div class="tree">
-      ${folders.map(folderRow).join("\n      ")}
-    </div>`,
+	body: `${INTRO}<div data-lately></div>${SEARCH_FORM}${COLS}<div class="tree">${folders.map(folderRow).join("")}</div>`,
 }));
 
 // ---------- folders ----------

@@ -2,11 +2,15 @@
 import { searchDocs, type SearchDoc } from "./search";
 import { normFolder, type ListedFolder, type SiteConfig } from "./shared";
 import type { StatsSummary } from "./stats";
+import { checkVoice } from "./voice";
 
 type McpEnv = { ASSETS: Fetcher; WORK?: KVNamespace };
 export type McpHooks = {
   getStats?: () => Promise<StatsSummary>;
   getVisits?: () => Promise<Record<string, number>>;
+  getAgentVisits?: () => Promise<Record<string, number>>;
+  onAgentRead?: (path: string) => void;
+  getWorkCards?: () => Promise<WorkCard[]>;
 };
 type RpcId = string | number | null;
 type JsonRpcRequest = { jsonrpc?: unknown; id?: RpcId; method?: unknown; params?: Record<string, unknown> };
@@ -58,20 +62,28 @@ function buildTools(env: McpEnv, site: SiteConfig, hooks: McpHooks) {
       ["query"], true,
     ),
   ];
+  if (site.hasVoice) {
+    list.push(tool(
+      "check_voice",
+      `Checks a draft against ${site.host}'s writing rules (no em dashes, no semicolons, no acronyms, no jargon or hype) and returns exact violations.`,
+      { text: { type: "string", description: "Draft text to check." } },
+      ["text"],
+    ));
+  }
   if (site.hasStats || hooks.getStats) {
     list.push(tool("get_stats", "Returns lifetime GitHub totals: commits, lines added and removed, projects, and pull requests opened, merged, and reviewed, by year."));
   }
   if (hooks.getVisits) {
     list.push(tool(
       "get_visits",
-      `Returns live visit counts for ${site.host}, either all pages or filtered to a path or folder prefix.`,
-      { path: { type: "string", description: "Optional file path or folder prefix ending with '/'." } },
+      `Returns live human visit counts and agent read counts for ${site.host}, either all pages or filtered to a path or folder.`,
+      { path: { type: "string", description: "Optional file path or folder." } },
     ));
   }
-  if (env.WORK) {
+  if (env.WORK || hooks.getWorkCards) {
     list.push(tool(
       "get_worklog",
-      `Queries approved worklog cards showing what ${site.name} has been building, with computed metrics (counts by project, kind, month, and tech stack) plus matching card metadata.`,
+      `Queries public worklog cards showing what ${site.name} has been building, with computed metrics (counts by project, kind, month, and tech stack) plus matching card metadata.`,
       {
         query: { type: "string", description: "Optional keywords to search across title, summary, takeaway, built items, highlights, and stack." },
         project: { type: "string", description: "Optional project name filter (case-insensitive substring)." },
@@ -219,12 +231,14 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     }
     return rpcResult(id, toolText(JSON.stringify(out, null, 2)));
   },
-  async read_file(id, args, env, origin) {
+  async read_file(id, args, env, origin, _site, hooks) {
     const rawPath = typeof args.path === "string" ? args.path.trim() : "";
     if (!rawPath) return rpcError(id, -32602, "Missing required argument: path.");
-    const file = await readKnownFile(env, origin, rawPath);
+    const wanted = rawPath.replace(/^\/+/, "");
+    const file = await readKnownFile(env, origin, wanted);
     if ("missing" in file) return rpcResult(id, toolText(`No file at ${file.missing}. Call list_files to see available paths.`, true));
     if ("status" in file) return rpcResult(id, toolText(`Couldn't read ${file.path} (${file.status}).`, true));
+    hooks.onAgentRead?.(wanted);
     return rpcResult(id, toolText(file.text));
   },
   async search_notes(id, args, env, origin) {
@@ -235,30 +249,57 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     if (!res.ok) return rpcResult(id, toolText("The search index isn't available yet.", true));
     return rpcResult(id, toolText(JSON.stringify(searchDocs((await res.json()) as SearchDoc[], query, folder), null, 2)));
   },
+  async check_voice(id, args, _env, _origin, site) {
+    if (!site.hasVoice) return rpcError(id, -32602, "Unknown tool: check_voice");
+    const text = typeof args.text === "string" ? args.text : "";
+    if (!text.trim()) return rpcError(id, -32602, "Missing required argument: text.");
+    const report = checkVoice(text);
+    return rpcResult(id, toolText(JSON.stringify({ ok: report.ok, count: report.count, hits: report.hits }, null, 2)));
+  },
   async get_stats(id, _args, env, origin, site, hooks) {
     if (!site.hasStats && !hooks.getStats) return rpcError(id, -32602, "Unknown tool: get_stats");
     const text = await loadStatsText(env, origin, hooks);
     if (!text) return rpcResult(id, toolText("Stats haven't been counted yet.", true));
     return rpcResult(id, toolText(text));
   },
-  async get_visits(id, args, _env, _origin, _site, hooks) {
+  async get_visits(id, args, env, origin, _site, hooks) {
     if (!hooks.getVisits) return rpcError(id, -32602, "Unknown tool: get_visits");
-    const counts = await hooks.getVisits();
-    const filter = typeof args.path === "string" ? args.path.replace(/^\/+/, "") : "";
+    let counts: Record<string, number>;
+    let agentCounts: Record<string, number> = {};
+    try {
+      [counts, agentCounts] = await Promise.all([
+        hooks.getVisits(),
+        hooks.getAgentVisits ? hooks.getAgentVisits().catch(() => ({})) : Promise.resolve({}),
+      ]);
+    } catch {
+      return rpcResult(id, toolText("Visit counts are temporarily unavailable.", true));
+    }
+    const raw = typeof args.path === "string" ? args.path.trim() : "";
+    let decoded = raw;
+    try { decoded = decodeURIComponent(raw); } catch {}
+    const filter = decoded.replace(/^\/+/, "");
     if (!filter) {
       const total = Object.values(counts).reduce((a, b) => a + b, 0);
-      return rpcResult(id, toolText(JSON.stringify({ total, counts }, null, 2)));
+      const agentTotal = Object.values(agentCounts).reduce((a, b) => a + b, 0);
+      return rpcResult(id, toolText(JSON.stringify({ total, counts, agentTotal, agentCounts }, null, 2)));
     }
-    if (filter.endsWith("/")) {
-      const matched = Object.fromEntries(Object.entries(counts).filter(([k]) => k.startsWith(filter)));
+    const prefix = filter.endsWith("/") ? filter : `${filter}/`;
+    const matched = Object.fromEntries(Object.entries(counts).filter(([k]) => k.startsWith(prefix)));
+    const matchedAgent = Object.fromEntries(Object.entries(agentCounts).filter(([k]) => k.startsWith(prefix)));
+    const isFolder = filter.endsWith("/") || Object.keys(matched).length > 0 || Object.keys(matchedAgent).length > 0
+      || (await loadFiles(env, origin)).some((f) => f.name === filter);
+    if (isFolder) {
       const total = Object.values(matched).reduce((a, b) => a + b, 0);
-      return rpcResult(id, toolText(JSON.stringify({ folder: filter, total, counts: matched }, null, 2)));
+      const agentTotal = Object.values(matchedAgent).reduce((a, b) => a + b, 0);
+      return rpcResult(id, toolText(JSON.stringify({ folder: prefix, total, counts: matched, agentTotal, agentCounts: matchedAgent }, null, 2)));
     }
-    return rpcResult(id, toolText(JSON.stringify({ path: filter, visits: counts[filter] ?? 0 }, null, 2)));
+    return rpcResult(id, toolText(JSON.stringify({ path: filter, visits: counts[filter] ?? 0, agentReads: agentCounts[filter] ?? 0 }, null, 2)));
   },
-  async get_worklog(id, args, env) {
-    if (!env.WORK) return rpcError(id, -32602, "Unknown tool: get_worklog");
-    const all = ((await env.WORK.get("approved", "json")) as WorkCard[] | null) ?? [];
+  async get_worklog(id, args, env, _origin, _site, hooks) {
+    if (!env.WORK && !hooks.getWorkCards) return rpcError(id, -32602, "Unknown tool: get_worklog");
+    const all = hooks.getWorkCards
+      ? await hooks.getWorkCards()
+      : (((await env.WORK?.get("approved", "json")) as WorkCard[] | null) ?? []);
     return rpcResult(id, toolText(JSON.stringify(queryWorklog(all, args), null, 2)));
   },
 };
@@ -367,20 +408,28 @@ export async function handleMcp(
         return rpcResult(id, { contents: [{ uri, mimeType: "application/json", text }] });
       }
       if (uri === "md://visits" && hooks.getVisits) {
-        const counts = await hooks.getVisits();
+        const [counts, agentCounts] = await Promise.all([
+          hooks.getVisits(),
+          hooks.getAgentVisits ? hooks.getAgentVisits().catch(() => ({})) : Promise.resolve({}),
+        ]);
         const total = Object.values(counts).reduce((a, b) => a + b, 0);
-        return rpcResult(id, { contents: [{ uri, mimeType: "application/json", text: JSON.stringify({ total, counts }, null, 2) }] });
+        const agentTotal = Object.values(agentCounts).reduce((a, b) => a + b, 0);
+        return rpcResult(id, { contents: [{ uri, mimeType: "application/json", text: JSON.stringify({ total, counts, agentTotal, agentCounts }, null, 2) }] });
       }
-      if (uri === "md://worklog" && env.WORK) {
-        const all = ((await env.WORK.get("approved", "json")) as WorkCard[] | null) ?? [];
+      if (uri === "md://worklog" && (env.WORK || hooks.getWorkCards)) {
+        const all = hooks.getWorkCards
+          ? await hooks.getWorkCards()
+          : (((await env.WORK?.get("approved", "json")) as WorkCard[] | null) ?? []);
         return rpcResult(id, {
           contents: [{ uri, mimeType: "application/json", text: JSON.stringify(queryWorklog(all, {}), null, 2) }],
         });
       }
       if (!uri.startsWith("md://")) return rpcError(id, -32602, "Invalid resource URI. Expected md://<path>.");
-      const file = await readKnownFile(env, url.origin, uri.slice("md://".length));
+      const rel = uri.slice("md://".length).replace(/^\/+/, "");
+      const file = await readKnownFile(env, url.origin, rel);
       if ("missing" in file) return rpcError(id, -32602, `No resource at ${uri}. Call resources/list for available URIs.`);
       if ("status" in file) return rpcError(id, -32602, `Couldn't read ${uri} (${file.status}).`);
+      hooks.onAgentRead?.(rel);
       return rpcResult(id, { contents: [{ uri, mimeType: "text/markdown", text: file.text }] });
     }
     case "prompts/list": return rpcResult(id, { prompts });

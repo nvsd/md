@@ -84,6 +84,29 @@ export interface StatsSummary {
   };
 }
 
+export interface WeeklyPoint {
+  week: number; // Sunday 00:00 UTC unix seconds
+  commits: number;
+  prs: number;
+  additions: number;
+  deletions: number;
+}
+
+export interface PresenceState {
+  online: boolean;
+  status: string;
+  activity: string | null;
+  lastShippedAt: string | null;
+  lastLanguage: string | null;
+  until: string | null;
+}
+
+export interface StatsDashboard {
+  summary: StatsSummary;
+  weekly: WeeklyPoint[];
+  presence: PresenceState;
+}
+
 export function dateParts(iso: string): { year: number; week: number } {
   const ms = Date.parse(iso);
   const d = new Date(Number.isFinite(ms) ? ms : Date.now());
@@ -417,6 +440,102 @@ export class Stats extends DurableObject {
         directCommits,
         backfilledAt: this.getMeta("backfilled_at"),
       },
+    };
+  }
+
+  weekly(limit = 26): WeeklyPoint[] {
+    const map = new Map<number, WeeklyPoint>();
+    const prRows = this.ctx.storage.sql
+      .exec<{ week: number; prs: number; commits: number; additions: number; deletions: number }>(
+        `SELECT week, COUNT(*) AS prs, SUM(commits) AS commits, SUM(additions) AS additions, SUM(deletions) AS deletions
+         FROM prs GROUP BY week`,
+      )
+      .toArray();
+    for (const r of prRows) {
+      map.set(r.week, {
+        week: r.week,
+        commits: r.commits ?? 0,
+        prs: r.prs ?? 0,
+        additions: r.additions ?? 0,
+        deletions: r.deletions ?? 0,
+      });
+    }
+    const cRows = this.ctx.storage.sql
+      .exec<{ week: number; commits: number; additions: number; deletions: number }>(
+        `SELECT week, COUNT(*) AS commits, SUM(additions) AS additions, SUM(deletions) AS deletions
+         FROM commits GROUP BY week`,
+      )
+      .toArray();
+    for (const r of cRows) {
+      const cur = map.get(r.week) ?? { week: r.week, commits: 0, prs: 0, additions: 0, deletions: 0 };
+      cur.commits += r.commits ?? 0;
+      cur.additions += r.additions ?? 0;
+      cur.deletions += r.deletions ?? 0;
+      map.set(r.week, cur);
+    }
+    const sorted = [...map.values()].sort((a, b) => a.week - b.week);
+    return sorted.slice(-Math.max(1, Math.min(104, limit)));
+  }
+
+  presence(): PresenceState {
+    const latestPr = this.ctx.storage.sql
+      .exec<{ ts: string; language: string | null }>(
+        `SELECT merged_at AS ts, language FROM prs ORDER BY merged_at DESC LIMIT 1`,
+      )
+      .toArray()[0];
+    const latestCommit = this.ctx.storage.sql
+      .exec<{ ts: string; language: string | null }>(
+        `SELECT committed_at AS ts, language FROM commits ORDER BY committed_at DESC LIMIT 1`,
+      )
+      .toArray()[0];
+
+    const latest = !latestPr ? latestCommit
+      : !latestCommit ? latestPr
+      : latestPr.ts >= latestCommit.ts ? latestPr : latestCommit;
+    const lastShippedAt = latest?.ts ?? null;
+    const lastLanguage = latest?.language ?? null;
+
+    let explicit: { status?: string; activity?: string | null; until?: string | null } | null = null;
+    try {
+      const raw = this.getMeta("presence");
+      if (raw) explicit = JSON.parse(raw);
+    } catch {}
+
+    const now = Date.now();
+    const untilMs = explicit?.until ? Date.parse(explicit.until) : 0;
+    const hasActiveExplicit = Boolean(explicit && explicit.status !== "offline" && Number.isFinite(untilMs) && untilMs > now);
+    const shippedMs = lastShippedAt ? Date.parse(lastShippedAt) : 0;
+    const recentlyShipped = Boolean(Number.isFinite(shippedMs) && now - shippedMs <= 30 * 60_000);
+
+    const online = hasActiveExplicit || (explicit?.status !== "offline" && recentlyShipped);
+    return {
+      online,
+      status: hasActiveExplicit ? (explicit?.status || "online") : online ? "coding" : "offline",
+      activity: hasActiveExplicit ? (explicit?.activity ?? null) : null,
+      lastShippedAt,
+      lastLanguage,
+      until: hasActiveExplicit ? (explicit?.until ?? null) : null,
+    };
+  }
+
+  setPresence(input: { status?: string; activity?: string; ttlSeconds?: number }): PresenceState {
+    const status = typeof input.status === "string" && input.status.trim() ? input.status.trim().slice(0, 32) : "online";
+    if (status === "offline") {
+      this.setMeta("presence", JSON.stringify({ status: "offline", activity: null, until: null }));
+      return this.presence();
+    }
+    const ttl = Math.max(60, Math.min(14_400, Number(input.ttlSeconds) || 900));
+    const until = new Date(Date.now() + ttl * 1000).toISOString();
+    const activity = typeof input.activity === "string" && input.activity.trim() ? input.activity.trim().slice(0, 80) : null;
+    this.setMeta("presence", JSON.stringify({ status, activity, until }));
+    return this.presence();
+  }
+
+  dashboard(weeks = 26): StatsDashboard {
+    return {
+      summary: this.summary(),
+      weekly: this.weekly(weeks),
+      presence: this.presence(),
     };
   }
 }

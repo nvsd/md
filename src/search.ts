@@ -15,11 +15,27 @@ const K1 = 1.2;
 const B = 0.75;
 const SNIPPET_LEN = 160;
 
+function editAtMostOne(a: string, b: string): boolean {
+  const dl = Math.abs(a.length - b.length);
+  if (dl > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a.charCodeAt(i) === b.charCodeAt(j)) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
 function termFreq(tokens: string[], term: string): number {
   let count = 0;
   for (const tok of tokens) {
     if (tok === term) count += 1;
-    else if (term.length >= 3 && tok.startsWith(term)) count += 0.6;
+    else if (term.length >= 2 && tok.startsWith(term)) count += 0.7;
+    else if (term.length >= 4 && tok.includes(term)) count += 0.45;
+    else if (term.length >= 4 && tok.length >= 4 && editAtMostOne(term, tok)) count += 0.35;
   }
   return count;
 }
@@ -65,9 +81,10 @@ export function searchDocs(docs: SearchDoc[], query: string, folder?: string): S
   const prepared = candidates.map((doc) => {
     const textTokens = tokenize(doc.text);
     const fields: [string[], number][] = [
-      [tokenize(doc.title), 4],
-      [tokenize(doc.labels.join(" ")), 3],
-      [tokenize(doc.description), 2],
+      [tokenize(doc.title), 5],
+      [tokenize(doc.path), 4],
+      [tokenize(doc.labels.join(" ")), 3.5],
+      [tokenize(doc.description), 2.5],
       [textTokens, 1],
     ];
     totalLen += textTokens.length;
@@ -94,9 +111,10 @@ export function searchDocs(docs: SearchDoc[], query: string, folder?: string): S
       score += idf * ((wtfs[i] * (K1 + 1)) / (wtfs[i] + K1 * norm));
     }
     if (score <= 0) continue;
-    if (terms.length > 1) {
-      if (doc.title.toLowerCase().includes(phrase)) score += 2;
-      else if (doc.description.toLowerCase().includes(phrase)) score += 1;
+    if (doc.title.toLowerCase().includes(phrase)) score += 3;
+    else if (doc.path.toLowerCase().includes(phrase)) score += 2;
+    else if (terms.length > 1) {
+      if (doc.description.toLowerCase().includes(phrase)) score += 1;
       else if (doc.text.toLowerCase().includes(phrase)) score += 0.5;
     }
     hits.push({

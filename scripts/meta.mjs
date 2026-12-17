@@ -82,8 +82,13 @@ function collect() {
 	// 2. Website metadata
 	const htmlPages = files.filter((p) => p.startsWith("public/") && p.endsWith(".html")).length;
 	const mdFiles = files.filter((p) => p.startsWith("public/") && p.endsWith(".md")).length;
-	const jsFile = files.find((p) => /^public\/js\/site\.[0-9a-f]+\.js$/.test(p)) ?? null;
+	const siteGen = readTarget("src/site.gen.ts") ?? "";
+	const genScript = siteGen.match(/export const SCRIPT = "([^"]+)"/)?.[1];
+	const genStyle = siteGen.match(/export const STYLE = "([^"]+)"/)?.[1];
+	const jsFile = (genScript ? `public${genScript}` : null) ?? files.find((p) => /^public\/js\/site\.[0-9a-zA-Z_-]+\.js$/.test(p)) ?? null;
 	const jsTxt = jsFile ? readTarget(jsFile) ?? "" : "";
+	const cssFile = (genStyle ? `public${genStyle}` : null) ?? files.find((p) => /^public\/css\/style\.[0-9a-zA-Z_-]+\.css$/.test(p)) ?? null;
+	const cssBundleTxt = cssFile ? readTarget(cssFile) ?? "" : "";
 	const cssTxt = readTarget("public/style.css") ?? "";
 	const rootBlock = cssTxt.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
 	const designTokens = (rootBlock.match(/--[a-z0-9-]+\s*:/g) ?? []).length;
@@ -99,7 +104,10 @@ function collect() {
 	const wellKnown = files.filter((p) => p.startsWith("public/.well-known/")).map((p) => p.slice("public/".length));
 
 	// 3. MCP & Agent metadata
-	const clientTxt = readTarget("client/site.ts") ?? "";
+	const clientTxt = files
+		.filter((p) => p.startsWith("client/") && p.endsWith(".ts"))
+		.map((p) => readTarget(p) ?? "")
+		.join("\n");
 	const webMcpTools = [...clientTxt.matchAll(/name:\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
 	const sharedOrBuild = (readTarget("src/shared.ts") ?? "") + (readTarget("scripts/build-index.mjs") ?? "");
 	const declarativeTools = [...new Set([...sharedOrBuild.matchAll(/toolname="([a-z0-9_]+)"/g)].map((m) => m[1]))];
@@ -135,6 +143,7 @@ function collect() {
 			htmlPages,
 			mdFiles,
 			clientJsBytes: byteCount(jsTxt),
+			cssBundleBytes: byteCount(cssBundleTxt || cssTxt),
 			cssBytes: byteCount(cssTxt),
 			cssLines: lineCount(cssTxt),
 			designTokens,

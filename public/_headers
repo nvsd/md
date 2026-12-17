@@ -19,6 +19,9 @@
 /img/*
   Cache-Control: public, max-age=31536000, immutable
 
-# Script files carry a content hash in their names too.
+# Script and stylesheet files carry a content hash in their names too.
 /js/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/css/*
   Cache-Control: public, max-age=31536000, immutable
