@@ -1,0 +1,102 @@
+{
+  "updated": "2026-12-17",
+  "cursor": "2026-12-17T18:30:26.886Z",
+  "totals": {
+    "commits": 62694,
+    "additions": 7734999,
+    "deletions": 4072840,
+    "net": 3662159,
+    "projects": 54,
+    "activeWeeks": 57,
+    "firstYear": 2020
+  },
+  "years": [
+    {
+      "year": 2020,
+      "commits": 2,
+      "additions": 1,
+      "deletions": 1
+    },
+    {
+      "year": 2023,
+      "commits": 1,
+      "additions": 1,
+      "deletions": 1
+    },
+    {
+      "year": 2025,
+      "commits": 494,
+      "additions": 226172,
+      "deletions": 91323
+    },
+    {
+      "year": 2026,
+      "commits": 62197,
+      "additions": 7508825,
+      "deletions": 3981515
+    }
+  ],
+  "languages": [
+    {
+      "name": "TypeScript",
+      "projects": 37
+    },
+    {
+      "name": "Rust",
+      "projects": 5
+    },
+    {
+      "name": "Swift",
+      "projects": 3
+    },
+    {
+      "name": "JavaScript",
+      "projects": 2
+    },
+    {
+      "name": "Shell",
+      "projects": 2
+    },
+    {
+      "name": "Python",
+      "projects": 1
+    }
+  ],
+  "pullRequests": {
+    "totals": {
+      "opened": 8713,
+      "merged": 8482,
+      "open": 6,
+      "reviewed": 13,
+      "issues": 548
+    },
+    "years": [
+      {
+        "year": 2020,
+        "opened": 1,
+        "merged": 1
+      },
+      {
+        "year": 2023,
+        "opened": 1,
+        "merged": 1
+      },
+      {
+        "year": 2025,
+        "opened": 33,
+        "merged": 24
+      },
+      {
+        "year": 2026,
+        "opened": 8678,
+        "merged": 8456
+      }
+    ]
+  },
+  "coverage": {
+    "source": "ledger",
+    "prs": 8482,
+    "directCommits": 319,
+    "backfilledAt": "2026-12-17T11:14:40.155Z"
+  }
+}

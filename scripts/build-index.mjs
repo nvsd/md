@@ -283,7 +283,7 @@ function renderAvatar(avatar) {
 
 const avatarHtml = renderAvatar(siteAvatar);
 const buildingLine = siteBuilding.length
-	? `<p class="building"><span>Building</span>${siteBuilding
+	? `<p class="building">${siteBuilding
 		.map((b) => {
 			const sw = b.swatches.length
 				? `<span class="sw" aria-hidden="true">${b.swatches.map((c) => `<i style="background:${esc(c)}"></i>`).join("")}</span>`

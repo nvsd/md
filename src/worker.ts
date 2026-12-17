@@ -1,19 +1,21 @@
 // Site Worker. Static files come from public/; this handles:
-//   /mcp      stateless remote MCP server (JSON-RPC 2.0 over HTTP)
-//   /search   zero-JS keyword search (HTML, Markdown, or JSON)
-//   /feed.xml Atom feed for readers, HTML preview for browsers
-//   /review   pending session cards from the private worklog repo, with
-//             Approve and Reject (a bare-bones pull request). Behind
-//             Cloudflare Access; the Worker also verifies the Access token.
-//   /work     public page of approved cards
-//   *.md      rendered as HTML for browsers; raw for everyone else (or ?raw)
-//   /visit    counts a visit to a note (sent by the page once it's seen)
-//   pages     the homepage, folder and label pages come from public/ with
-//             their visit counts filled in on the way out (or terminal UI for curl)
+//   /mcp            stateless remote MCP server (JSON-RPC 2.0 over HTTP)
+//   /search         zero-JS keyword search (HTML, Markdown, or JSON)
+//   /feed.xml       Atom feed for readers, HTML preview for browsers
+//   /api/stats/*    live GitHub stats ledger (summary, cursor, ingest, webhook)
+//   /api/admin/*    bearer-authenticated admin endpoints for local MCP
+//   /review         pending session cards from the private worklog repo, with
+//                   Approve and Reject (swipe deck). Behind Cloudflare Access;
+//                   the Worker also verifies the Access token.
+//   /work           public page of approved cards
+//   *.md            rendered as HTML for browsers; raw for everyone else (or ?raw)
+//   /visit          counts a visit to a note (sent by the page once it's seen)
+//   pages           the homepage, folder and label pages come from public/ with
+//                   their visit counts filled in on the way out (or terminal UI for curl)
 // Approved cards are copied into KV, so the public page never reads the
 // private repository.
 import { DurableObject } from "cloudflare:workers";
-import { parseKeywords, scanCardDetailed } from "../aggregator/privacy";
+import { parseKeywords, scanCard, scanCardDetailed } from "../aggregator/privacy";
 import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
 import { handleMcp } from "./mcp";
 import { findMovedOrSuggestion, searchDocs, type SearchDoc } from "./search";
@@ -22,7 +24,10 @@ import {
   type ListedFile, type ListedFolder, normFolder, renderPage, searchForm, SEP, tokenize,
 } from "./shared";
 import { SCRIPT, SITE } from "./site.gen";
+import { Stats, type DirectCommitRecord, type IngestBatch, type PrRecord } from "./stats";
 import { isTerminalClient, renderTerminalIndex } from "./terminal";
+
+export { Stats };
 
 interface Env {
   ASSETS: Fetcher;
@@ -33,6 +38,8 @@ interface Env {
   WORKLOG_REPO?: string; // e.g. owner/worklog
   GITHUB_API?: string; // default https://api.github.com (override for local testing)
   REVIEW_KEYWORDS?: string; // optional comma-separated keywords to flag as soft warnings on /review
+  STATS_INGEST_SECRET?: string; // shared bearer token for /api/stats/* and /api/admin/*
+  GITHUB_WEBHOOK_SECRET?: string; // HMAC-SHA256 secret for /api/stats/webhook
 }
 
 type WorkEnv = Env & { WORK: KVNamespace };
@@ -41,10 +48,23 @@ const hasWork = (env: Env): env is WorkEnv => Boolean(env.WORK);
 const hasReview = (env: Env): env is ReviewEnv =>
   Boolean(env.WORK && env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD && env.GITHUB_TOKEN && env.WORKLOG_REPO);
 
+type CardSource = {
+  app?: string;
+  surface?: string;
+  models?: string[];
+  started_at?: string;
+  ended_at?: string;
+  duration_seconds?: number;
+  active_seconds?: number;
+  turns?: number;
+  tool_calls?: number;
+  tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number; reasoning?: number };
+};
 type Card = {
-  id: string; date: string; updated?: string; project: string; title: string; summary: string;
-  kind: string; built: string[]; libraries: string[]; tools: string[]; skills: string[];
-  languages: string[]; highlights: string[];
+  id: string; date: string; updated?: string; domain?: string; project?: string; title: string;
+  takeaway?: string; problem?: string; result?: string; summary?: string;
+  kind: string; built?: string[]; libraries?: string[]; tools?: string[]; skills: string[];
+  languages?: string[]; highlights?: string[]; source?: CardSource;
 };
 type Decision = "approved" | "rejected";
 type ResultItem = { href: string; title: string; date?: string; path: string; snippetHtml?: string };
@@ -70,10 +90,20 @@ export class Visits extends DurableObject {
     for (const row of this.ctx.storage.sql.exec<{ path: string; n: number }>("SELECT path, n FROM visits")) out[row.path] = row.n;
     return out;
   }
+
+  query(sql: string, params: unknown[] = []): { rows: Record<string, unknown>[]; rowsRead: number; rowsWritten: number } {
+    const cursor = this.ctx.storage.sql.exec(sql, ...params);
+    const rows = cursor.toArray() as Record<string, unknown>[];
+    return { rows, rowsRead: cursor.rowsRead, rowsWritten: cursor.rowsWritten };
+  }
 }
 
-type Exports = { Visits: DurableObjectNamespace<Visits> };
+type Exports = {
+  Visits: DurableObjectNamespace<Visits>;
+  Stats: DurableObjectNamespace<Stats>;
+};
 const visitsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Visits.getByName("site");
+const statsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Stats.getByName("site");
 
 async function loadVisits(ctx: ExecutionContext): Promise<Record<string, number> | undefined> {
   try {
@@ -362,14 +392,24 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const isRead = req.method === "GET" || req.method === "HEAD";
     try {
-      if (path === "/mcp") return handleMcp(req, env, url, SITE);
+      if (path === "/mcp") {
+        return handleMcp(req, env, url, SITE, {
+          getStats: () => statsOf(ctx).summary(),
+          getVisits: () => visitsOf(ctx).counts(),
+        });
+      }
       if (path === "/visit") return countVisit(req, env, ctx, url);
+      if (path === "/api/stats/summary") return statsSummary(req, ctx);
+      if (path === "/api/stats/cursor") return statsCursor(req, env, ctx);
+      if (path === "/api/stats/ingest") return statsIngest(req, env, ctx, url);
+      if (path === "/api/stats/webhook") return statsWebhook(req, env, ctx);
+      if (path.startsWith("/api/admin/")) return adminApi(path, req, env, ctx, url);
       if (path === "/work" && hasWork(env)) return htmlReply(req, await workPage(env));
       if ((path === "/review" || path.startsWith("/review/")) && hasReview(env)) {
         if (!(await accessVerified(req, env))) return new Response("Forbidden", { status: 403 });
         if (req.method === "POST") {
           if (!isSameOrigin(req, url)) return new Response("Forbidden", { status: 403 });
-          return decide(path, req, env);
+          return decide(path, url, req, env);
         }
         return htmlReply(req, await reviewPage(env, url.searchParams.get("msg")));
       }
@@ -392,10 +432,243 @@ export default {
       return env.ASSETS.fetch(req);
     } catch (err) {
       console.error(err);
+      if (url.searchParams.has("json") || (req.headers.get("accept")?.includes("application/json") ?? false)) {
+        return Response.json({ ok: false, msg: err instanceof Error ? err.message : "Server error" }, { status: 500 });
+      }
       return htmlReply(req, layout("Error", `<p>Something went wrong. Check the Worker logs.</p>`, true), { status: 500 });
     }
   },
 } satisfies ExportedHandler<Env>;
+
+// ---------- stats ledger ----------
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) diff |= ab[i]! ^ bb[i]!;
+  return diff === 0;
+}
+
+function bearerAuthorized(req: Request, secret?: string): Response | null {
+  if (!secret) return Response.json({ ok: false, msg: "STATS_INGEST_SECRET is not configured" }, { status: 503 });
+  const auth = req.headers.get("authorization") ?? "";
+  if (!auth.startsWith("Bearer ") || !constantTimeEqual(auth.slice(7), secret)) {
+    return Response.json({ ok: false, msg: "Unauthorized" }, { status: 401 });
+  }
+  return null;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function verifyGithubSignature(body: string, signature: string | null, secret: string): Promise<boolean> {
+  if (!signature?.startsWith("sha256=")) return false;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  const expected = "sha256=" + [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return constantTimeEqual(signature, expected);
+}
+
+async function statsSummary(req: Request, ctx: ExecutionContext): Promise<Response> {
+  if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+  const summary = await statsOf(ctx).summary();
+  return Response.json(summary, { headers: { "cache-control": "public, max-age=60" } });
+}
+
+async function statsCursor(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+  const denied = bearerAuthorized(req, env.STATS_INGEST_SECRET);
+  if (denied) return denied;
+  return Response.json(await statsOf(ctx).cursor(), { headers: { "cache-control": "no-store" } });
+}
+
+async function statsIngest(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  const denied = bearerAuthorized(req, env.STATS_INGEST_SECRET);
+  if (denied) return denied;
+  const batch = (await req.json()) as IngestBatch;
+  const stub = statsOf(ctx);
+  const result = await stub.ingest(batch);
+  if (url.searchParams.has("summary")) {
+    return Response.json({ ok: true, ...result, summary: await stub.summary() }, { headers: { "cache-control": "no-store" } });
+  }
+  return Response.json({ ok: true, ...result }, { headers: { "cache-control": "no-store" } });
+}
+
+async function statsWebhook(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  if (!env.GITHUB_WEBHOOK_SECRET) {
+    return Response.json({ ok: false, msg: "GITHUB_WEBHOOK_SECRET is not configured" }, { status: 503 });
+  }
+  const raw = await req.text();
+  if (!(await verifyGithubSignature(raw, req.headers.get("x-hub-signature-256"), env.GITHUB_WEBHOOK_SECRET))) {
+    return Response.json({ ok: false, msg: "Invalid signature" }, { status: 401 });
+  }
+
+  const event = req.headers.get("x-github-event") ?? "";
+  if (event === "ping") return Response.json({ ok: true, event: "ping" });
+
+  const ownerLogin = (env.WORKLOG_REPO ?? "").split("/")[0]?.toLowerCase() ?? "";
+  if (!ownerLogin) return Response.json({ ok: false, msg: "WORKLOG_REPO is not configured" }, { status: 503 });
+  const payload = JSON.parse(raw) as Record<string, any>;
+  const repoFull: string | undefined = payload.repository?.full_name;
+  if (!repoFull) return Response.json({ ok: true, ignored: true });
+  const repoHash = (await sha256Hex(repoFull.toLowerCase())).slice(0, 16);
+  const language: string | null = payload.repository?.language ?? null;
+
+  if (event === "pull_request" && payload.action === "closed" && payload.pull_request?.merged) {
+    const pr = payload.pull_request;
+    if (String(pr.user?.login ?? "").toLowerCase() !== ownerLogin) {
+      return Response.json({ ok: true, ignored: "other-author" });
+    }
+    const record: PrRecord = {
+      id: String(pr.node_id || `${repoHash}#${pr.number}`),
+      repoHash,
+      mergedAt: String(pr.merged_at || new Date().toISOString()),
+      commits: Number(pr.commits) || 1,
+      additions: Number(pr.additions) || 0,
+      deletions: Number(pr.deletions) || 0,
+      language,
+      source: "webhook",
+    };
+    const result = await statsOf(ctx).ingest({ prs: [record] });
+    return Response.json({ ok: true, event, ...result });
+  }
+
+  if (event === "push" && Array.isArray(payload.commits)) {
+    if (payload.repository?.fork) {
+      return Response.json({ ok: true, ignored: "fork" });
+    }
+    const defaultBranch = payload.repository?.default_branch;
+    if (defaultBranch && payload.ref !== `refs/heads/${defaultBranch}`) {
+      return Response.json({ ok: true, ignored: "non-default-branch" });
+    }
+    if (payload.commits.some((c: any) => /^Merge pull request #\d+/.test(String(c?.message ?? "")))) {
+      return Response.json({ ok: true, ignored: "pr-merge-push" });
+    }
+    const commits: DirectCommitRecord[] = [];
+    for (const c of payload.commits) {
+      if (!c?.id || c.distinct === false) continue;
+      if (String(c.author?.username ?? "").toLowerCase() !== ownerLogin) continue;
+      const msg = String(c.message ?? "");
+      if (/^Merge (pull request #\d+|branch )/.test(msg) || /\(#\d+\)\s*$/.test(msg.split("\n")[0] ?? "")) continue;
+      commits.push({
+        sha: String(c.id),
+        repoHash,
+        committedAt: String(c.timestamp || new Date().toISOString()),
+        additions: 0,
+        deletions: 0,
+        language,
+        source: "webhook",
+      });
+    }
+    if (!commits.length) return Response.json({ ok: true, ignored: "no-matching-commits" });
+    const result = await statsOf(ctx).ingest({ commits });
+    return Response.json({ ok: true, event, ...result });
+  }
+
+  return Response.json({ ok: true, ignored: event });
+}
+
+// ---------- admin API (bearer-authenticated for local MCP) ----------
+
+async function adminApi(path: string, req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  const denied = bearerAuthorized(req, env.STATS_INGEST_SECRET);
+  if (denied) return denied;
+
+  if (path === "/api/admin/sql") {
+    if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+    const { target, sql, params } = (await req.json()) as { target?: string; sql?: string; params?: unknown[] };
+    if (!sql || (target !== "stats" && target !== "visits")) {
+      return Response.json({ ok: false, msg: "Provide target ('stats' | 'visits') and sql" }, { status: 400 });
+    }
+    const stub = target === "stats" ? statsOf(ctx) : visitsOf(ctx);
+    const result = await stub.query(sql, Array.isArray(params) ? params : []);
+    return Response.json({ ok: true, target, ...result }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (!hasWork(env)) {
+    return Response.json({ ok: false, msg: "WORK KV is not configured" }, { status: 503 });
+  }
+
+  if (path === "/api/admin/kv") {
+    if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+    const prefix = url.searchParams.get("prefix") ?? undefined;
+    const keys: { name: string; metadata?: unknown }[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await env.WORK.list({ prefix, cursor });
+      for (const k of page.keys) keys.push({ name: k.name, metadata: k.metadata });
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    return Response.json({ ok: true, count: keys.length, keys }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/kv/get") {
+    if (req.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+    const key = url.searchParams.get("key");
+    if (!key) return Response.json({ ok: false, msg: "Missing key" }, { status: 400 });
+    const { value, metadata } = await env.WORK.getWithMetadata(key, "text");
+    return Response.json({ ok: true, key, value, metadata }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/kv/put") {
+    if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+    const { key, value, metadata } = (await req.json()) as { key?: string; value?: unknown; metadata?: Record<string, unknown> };
+    if (!key || value === undefined) return Response.json({ ok: false, msg: "Missing key or value" }, { status: 400 });
+    const raw = typeof value === "string" ? value : JSON.stringify(value);
+    await env.WORK.put(key, raw, metadata ? { metadata } : undefined);
+    return Response.json({ ok: true, key }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/kv/delete") {
+    if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+    const { key } = (await req.json()) as { key?: string };
+    if (!key) return Response.json({ ok: false, msg: "Missing key" }, { status: 400 });
+    await env.WORK.delete(key);
+    return Response.json({ ok: true, key }, { headers: { "cache-control": "no-store" } });
+  }
+
+  if (path === "/api/admin/review") {
+    if (!hasReview(env)) return Response.json({ ok: false, msg: "Review is not configured" }, { status: 503 });
+    if (req.method === "GET") {
+      const [paths, done, live] = await Promise.all([cardPaths(env), decisions(env), approved(env)]);
+      const pendingEntries = [...paths].filter(([id]) => !done.has(id));
+      const pending = await Promise.all(
+        pendingEntries.map(async ([id, ref]) => {
+          const card = await readCard(env, ref.path, ref.sha);
+          return { id, path: ref.path, sha: ref.sha, privacyHits: scanCard(card), card };
+        }),
+      );
+      pending.sort((a, b) => b.card.date.localeCompare(a.card.date));
+      const rejected = [...done].filter(([, d]) => d === "rejected").map(([id]) => id);
+      return Response.json({ ok: true, pending, approved: live, rejected }, { headers: { "cache-control": "no-store" } });
+    }
+    if (req.method === "POST") {
+      const { id, action } = (await req.json()) as { id?: string; action?: string };
+      if (!id || !["approve", "reject", "undo"].includes(action ?? "")) {
+        return Response.json({ ok: false, msg: "Provide id and action ('approve' | 'reject' | 'undo')" }, { status: 400 });
+      }
+      const fakeUrl = new URL(`${url.origin}/review/${id}/${action}?json=1`);
+      const fakeReq = new Request(fakeUrl, { method: "POST", headers: { accept: "application/json" } });
+      return decide(`/review/${id}/${action}`, fakeUrl, fakeReq, env);
+    }
+    return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
+  }
+
+  return Response.json({ ok: false, msg: "Not found" }, { status: 404 });
+}
 
 // ---------- auth: Cloudflare Access ----------
 // Access sits in front of /review and adds a signed JWT to each request.
@@ -461,23 +734,37 @@ function gh(env: ReviewEnv, path: string, accept = "application/vnd.github+json"
   });
 }
 
-async function cardPaths(env: ReviewEnv): Promise<Map<string, string>> {
+type CardRef = { path: string; sha: string };
+
+async function cardPaths(env: ReviewEnv): Promise<Map<string, CardRef>> {
   const res = await gh(env, "/git/trees/main?recursive=1");
   if (res.status === 404 || res.status === 409) return new Map(); // missing or empty repo
   if (!res.ok) throw new Error(`GitHub tree: ${res.status}`);
-  const { tree } = (await res.json()) as { tree: { path: string; type: string }[] };
-  const out = new Map<string, string>();
+  const { tree } = (await res.json()) as { tree: { path: string; type: string; sha: string }[] };
+  const out = new Map<string, CardRef>();
   for (const t of tree) {
     const m = t.type === "blob" && t.path.match(/^cards\/\d{4}-\d{2}-\d{2}\/([0-9a-f]{12})\.json$/);
-    if (m) out.set(m[1], t.path);
+    if (m) out.set(m[1], { path: t.path, sha: t.sha });
   }
   return out;
 }
 
-async function readCard(env: ReviewEnv, path: string): Promise<Card> {
+async function readCard(env: ReviewEnv, path: string, sha?: string): Promise<Card> {
+  const cache = typeof caches !== "undefined" ? caches.default : undefined;
+  const cacheKey = sha && /^[0-9a-f]{40}$/.test(sha) ? new Request(`https://card-cache.internal/${sha}`) : undefined;
+  if (cache && cacheKey) {
+    const hit = await cache.match(cacheKey);
+    if (hit) return (await hit.json()) as Card;
+  }
   const res = await gh(env, `/contents/${path}?ref=main`, "application/vnd.github.raw+json");
   if (!res.ok) throw new Error(`GitHub file: ${res.status}`);
-  return (await res.json()) as Card;
+  const text = await res.text();
+  if (cache && cacheKey) {
+    await cache.put(cacheKey, new Response(text, {
+      headers: { "content-type": "application/json", "cache-control": "public, max-age=31536000, immutable" },
+    }));
+  }
+  return JSON.parse(text) as Card;
 }
 
 async function decisions(env: WorkEnv): Promise<Map<string, Decision>> {
@@ -493,11 +780,11 @@ async function decisions(env: WorkEnv): Promise<Map<string, Decision>> {
 
 const approved = (env: WorkEnv): Promise<Card[]> => env.WORK.get<Card[]>(APPROVED_KEY, "json").then((v) => v ?? []);
 
-async function decide(path: string, req: Request, env: ReviewEnv): Promise<Response> {
+async function decide(path: string, url: URL, req: Request, env: ReviewEnv): Promise<Response> {
   const m = path.match(/^\/review\/([0-9a-f]{12})\/(approve|reject|undo)$/);
   if (!m) return new Response("Not found", { status: 404 });
   const [, id, action] = m;
-  const wantsJson = (req.headers.get("accept") ?? "").includes("application/json");
+  const wantsJson = url.searchParams.has("json") || (req.headers.get("accept")?.includes("application/json") ?? false);
   const done = (msg: string, status = 200) => wantsJson
     ? new Response(JSON.stringify({ ok: status < 400, id, action, msg }), {
         status,
@@ -513,9 +800,9 @@ async function decide(path: string, req: Request, env: ReviewEnv): Promise<Respo
   }
 
   if (action === "approve") {
-    const p = (await cardPaths(env)).get(id);
-    if (!p) return done("Card not found", 404);
-    const card = await readCard(env, p);
+    const ref = (await cardPaths(env)).get(id);
+    if (!ref) return done("Card not found", 404);
+    const card = await readCard(env, ref.path, ref.sha);
     const { blocks } = scanCardDetailed(card);
     if (blocks.length) return done(`Not approved, looks private: ${blocks[0]}`, 400);
     list = [card, ...list.filter((c) => c.id !== id)].sort((a, b) => b.date.localeCompare(a.date));
@@ -528,7 +815,7 @@ async function decide(path: string, req: Request, env: ReviewEnv): Promise<Respo
 async function reviewPage(env: ReviewEnv, msg: string | null): Promise<string> {
   const [paths, done, live] = await Promise.all([cardPaths(env), decisions(env), approved(env)]);
   const pending = [...paths].filter(([id]) => !done.has(id));
-  const cards = (await Promise.all(pending.map(([, p]) => readCard(env, p)))).sort((a, b) => b.date.localeCompare(a.date));
+  const cards = (await Promise.all(pending.map(([, ref]) => readCard(env, ref.path, ref.sha)))).sort((a, b) => b.date.localeCompare(a.date));
   const keywords = parseKeywords(env.REVIEW_KEYWORDS);
 
   const pendingHtml = cards.length
@@ -537,7 +824,7 @@ async function reviewPage(env: ReviewEnv, msg: string | null): Promise<string> {
         return `<article class="card" data-id="${c.id}" data-blocked="${blocks.length ? "1" : "0"}">
   <span class="stamp yes" aria-hidden="true">Approve</span>
   <span class="stamp no" aria-hidden="true">Reject</span>
-  ${cardBody(c)}
+  ${cardBody(c, true)}
   ${blocks.length ? `<p class="warn">Looks private: ${esc(blocks.join("; "))}</p>` : ""}
   ${warnings.length ? `<p class="heads-up">Heads up: ${esc(warnings.join("; "))}</p>` : ""}
   <div class="actions">
@@ -571,10 +858,10 @@ async function workPage(env: WorkEnv): Promise<string> {
 
   const count = (key: "libraries" | "tools" | "skills" | "languages") => {
     const m = new Map<string, number>();
-    for (const c of cards) for (const x of c[key]) m.set(x, (m.get(x) ?? 0) + 1);
+    for (const c of cards) for (const x of c[key] ?? []) m.set(x, (m.get(x) ?? 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
-  const stack = (["languages", "libraries", "tools", "skills"] as const)
+  const stack = (["skills", "languages", "libraries", "tools"] as const)
     .map((k) => {
       const items = count(k);
       return items.length ? `<p><strong>${k}</strong> ${items.map(([n, c]) => `<span class="chip">${esc(n)}${c > 1 ? ` ×${c}` : ""}</span>`).join(" ")}</p>` : "";
@@ -586,9 +873,9 @@ async function workPage(env: WorkEnv): Promise<string> {
     const m = c.date.slice(0, 7);
     byMonth.set(m, [...(byMonth.get(m) ?? []), c]);
   }
-  const timeline = [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c)}</article>`).join("\n")}`).join("\n");
+  const timeline = [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c, false)}</article>`).join("\n")}`).join("\n");
 
-  return layout("Work", `<p class="muted">What ${esc(SITE.name)} has been building.</p>
+  return layout("Work", `<p class="muted">Things ${esc(SITE.name)} has been building, exploring, and learning across AI sessions.</p>
 <section class="stack">${stack}</section>
 ${timeline}`);
 }
@@ -676,16 +963,70 @@ function highlightSnippet(snippet: string, query: string): string {
   return snippet.split(re).map((part, i) => (i % 2 === 1 ? `<mark>${esc(part)}</mark>` : esc(part))).join("");
 }
 
-function cardBody(c: Card): string {
-  const chips = [...c.languages, ...c.libraries, ...c.tools].map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
-  const list = (xs: string[]) => (xs.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
-  return `<p class="muted">${esc(c.date)} · ${esc(c.project)} · ${esc(c.kind)}</p>
+function formatDuration(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem ? `${h}h ${rem}m` : `${h}h`;
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
+
+function sourceLine(s?: CardSource): string {
+  if (!s) return "";
+  const parts: string[] = [];
+  if (s.models?.length) parts.push(s.models.join(", "));
+  const secs = s.active_seconds ?? s.duration_seconds;
+  if (secs !== undefined) parts.push(`${formatDuration(secs)}${s.active_seconds !== undefined ? " active" : ""}`);
+  if (s.turns) parts.push(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`);
+  if (s.tokens) {
+    const total = (s.tokens.input ?? 0) + (s.tokens.output ?? 0) + (s.tokens.cache_read ?? 0) + (s.tokens.cache_write ?? 0);
+    if (total > 0) parts.push(`${formatTokens(total)} tokens`);
+  }
+  return parts.length ? `<p class="muted">${esc(parts.join(" · "))}</p>` : "";
+}
+
+function cardBody(c: Card, showBacking = false): string {
+  const list = (xs?: string[]) => (xs?.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
+  const header = [c.date, c.domain, c.project, c.kind, c.source?.app].filter(Boolean).map((x) => esc(x!)).join(" · ");
+  const lead = c.takeaway
+    ? `<p>${esc(c.takeaway)}</p>`
+    : c.problem || c.result
+      ? `${c.problem ? `<p><strong>Problem</strong> ${esc(c.problem)}</p>` : ""}
+  ${c.result ? `<p><strong>Result</strong> ${esc(c.result)}</p>` : ""}`
+      : c.summary ? `<p>${esc(c.summary)}</p>` : "";
+  const skillChips = c.skills?.length
+    ? `<p>${c.skills.map((x) => `<span class="chip">${esc(x)}</span>`).join(" ")}</p>`
+    : "";
+  let backing = "";
+  if (showBacking) {
+    const techChips = [...(c.languages ?? []), ...(c.libraries ?? []), ...(c.tools ?? [])].map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
+    const parts = [
+      c.problem ? `<p><strong>Problem</strong> ${esc(c.problem)}</p>` : "",
+      c.result ? `<p><strong>Result</strong> ${esc(c.result)}</p>` : "",
+      c.summary ? `<p>${esc(c.summary)}</p>` : "",
+      list(c.built),
+      c.highlights?.length ? `<p class="muted">Highlights</p>${list(c.highlights)}` : "",
+      techChips ? `<p>${techChips}</p>` : "",
+    ].filter(Boolean);
+    if (parts.length) {
+      backing = `<details><summary class="muted">Backing details</summary>
+    ${parts.join("\n    ")}
+  </details>`;
+    }
+  }
+  return `<p class="muted">${header}</p>
   <h3>${esc(c.title)}</h3>
-  <p>${esc(c.summary)}</p>
-  ${list(c.built)}
-  ${c.highlights.length ? `<p class="muted">Highlights</p>${list(c.highlights)}` : ""}
-  ${c.skills.length ? `<p class="muted">Skills: ${c.skills.map(esc).join(", ")}</p>` : ""}
-  <p>${chips}</p>`;
+  ${lead}
+  ${skillChips}
+  ${sourceLine(c.source)}
+  ${backing}`;
 }
 
 function workerPage(

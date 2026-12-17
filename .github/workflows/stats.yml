@@ -1,14 +1,22 @@
 name: Commit stats
 
-# Recounts lifetime commits every Monday and redeploys the site.
-# Needs a STATS_TOKEN secret: a classic token with the repo and read:org
-# scopes (authorized for single sign-on where an organization asks for it).
+# Incrementally syncs commits, merged PRs, and filtered line counts into the
+# Stats SQLite Durable Object every day using a stored cursor, then updates
+# public/stats.json and redeploys the site.
+# Needs two secrets:
+#   STATS_TOKEN          classic GitHub token with repo, read:org, read:user, user:email
+#   STATS_INGEST_SECRET  bearer token matching the Worker's STATS_INGEST_SECRET
 # The script prints only totals, so these public logs never show a project name
 # or a title.
 on:
   schedule:
-    - cron: "17 13 * * 1"
+    - cron: "17 13 * * *"
   workflow_dispatch:
+    inputs:
+      backfill:
+        description: "Run a full historical backfill (ignores existing cursor)"
+        type: boolean
+        default: false
 
 concurrency:
   group: stats
@@ -31,9 +39,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - name: Count commits and pull requests
+      - name: Sync commits and pull requests
         env:
           GITHUB_TOKEN: ${{ secrets.STATS_TOKEN }}
+          STATS_INGEST_SECRET: ${{ secrets.STATS_INGEST_SECRET }}
+          STATS_ENDPOINT: https://zack.md
+          BACKFILL: ${{ inputs.backfill && '1' || '' }}
         run: |
           if [ -z "$GITHUB_TOKEN" ]; then echo "Add the STATS_TOKEN secret first."; exit 1; fi
           bun scripts/commit-stats.mjs

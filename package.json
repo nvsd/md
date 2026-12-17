@@ -7,6 +7,8 @@
     "deploy": "cf deploy",
     "check": "bun scripts/check-notes.mjs",
     "stats": "bun scripts/commit-stats.mjs",
+    "stats:backfill": "bun scripts/commit-stats.mjs --backfill",
+    "mcp": "bun mcp/server.ts",
     "index": "bun scripts/build-index.mjs",
     "meta": "bun scripts/meta.mjs"
   },

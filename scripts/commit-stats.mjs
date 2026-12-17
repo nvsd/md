@@ -1,229 +1,680 @@
-// Counts every commit a GitHub account has made and writes the totals to
-// public/stats.json. `bun run index` then puts the totals in every page header.
+// Backfills and incrementally syncs lifetime GitHub commit, pull request, and
+// noise-filtered line-count stats into the Stats SQLite Durable Object, then
+// writes the aggregated totals to public/stats.json for `bun run index`.
 //
-// Usage: GITHUB_TOKEN=... bun scripts/commit-stats.mjs
+// Usage:
+//   GITHUB_TOKEN=... STATS_INGEST_SECRET=... bun scripts/commit-stats.mjs
+//   GITHUB_TOKEN=... STATS_INGEST_SECRET=... bun scripts/commit-stats.mjs --backfill
 //
-// It also counts pull requests opened, merged, and reviewed.
+// Optional environment variables:
+//   STATS_ENDPOINT       Worker origin (default: https://zack.md)
+//   STATS_INGEST_SECRET  Bearer token for /api/stats/cursor and /api/stats/ingest.
+//                        When omitted, runs locally and writes public/stats.json directly.
+//   EXTRA_EMAILS         Comma-separated extra git author emails to include in direct commits.
+//   GITHUB_API           REST API base (default: https://api.github.com)
+//   GITHUB_GRAPHQL       GraphQL endpoint (default: https://api.github.com/graphql)
+//   STATS_OUT            Output directory for stats.json (default: public/)
 //
-// The token decides what gets counted. A classic token with the `repo` and
-// `read:org` scopes (authorized for single sign-on in any organization that
-// asks for it) sees private and work projects too.
-//
-// Privacy: only totals are written or printed. Project names, commit
-// messages, and code never leave this script, so its output is safe to
-// publish and its logs are safe to show in a public Actions run.
+// Privacy: only hashed repo IDs, timestamps, language names, and numeric totals
+// leave this script. Repo names, commit messages, and PR titles are never
+// stored or logged.
+import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { sumFilteredFiles } from "../src/noise.ts";
 
-const API = process.env.GITHUB_API || "https://api.github.com";
+const API = (process.env.GITHUB_API || "https://api.github.com").replace(/\/+$/, "");
+const GRAPHQL = process.env.GITHUB_GRAPHQL || `${API}/graphql`;
 const TOKEN = process.env.GITHUB_TOKEN;
+const STATS_ENDPOINT = (process.env.STATS_ENDPOINT || "https://zack.md").replace(/\/+$/, "");
+const STATS_SECRET = process.env.STATS_INGEST_SECRET || "";
 const ROOT = new URL("..", import.meta.url).pathname;
 const OUT = process.env.STATS_OUT || join(ROOT, "public");
-const SEARCH_LIMIT = 1000; // GitHub search never returns more than this
+const FORCE_BACKFILL = process.argv.includes("--backfill") || process.env.BACKFILL === "1";
+const EXTRA_EMAILS = (process.env.EXTRA_EMAILS || "")
+  .split(",")
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+const BATCH_SIZE = 200;
+const OVERLAP_MS = 5 * 60 * 1000; // 5-minute cursor overlap for clock skew; dedup makes it idempotent
 
 if (!TOKEN) {
-	console.error("Set GITHUB_TOKEN.");
-	process.exit(1);
+  console.error("Set GITHUB_TOKEN.");
+  process.exit(1);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hashRepo = (fullName) => createHash("sha256").update(fullName.toLowerCase()).digest("hex").slice(0, 16);
+const n = (x) => Number(x || 0).toLocaleString("en-US");
 
-// Errors name only the status, never the path, so logs never show a project name.
-async function gh(path, { allow202 = false } = {}) {
-	for (let attempt = 0; ; attempt++) {
-		const res = await fetch(path.startsWith("http") ? path : API + path, {
-			headers: {
-				authorization: `Bearer ${TOKEN}`,
-				accept: "application/vnd.github+json",
-				"x-github-api-version": "2022-11-28",
-				"user-agent": "commit-stats",
-			},
-		});
-		if (res.status === 202 && allow202) return { status: 202 };
-		if ((res.status === 403 || res.status === 429) && attempt < 5) {
-			const reset = Number(res.headers.get("x-ratelimit-reset")) * 1000;
-			const wait = res.headers.get("retry-after")
-				? Number(res.headers.get("retry-after")) * 1000
-				: reset && res.headers.get("x-ratelimit-remaining") === "0" ? reset - Date.now() + 1000 : 0;
-			if (wait > 0 && wait < 3_600_000) { await sleep(wait); continue; }
-		}
-		if (res.status >= 500 && attempt < 3) { await sleep(2000 * (attempt + 1)); continue; }
-		if (!res.ok) return { status: res.status };
-		return { status: res.status, body: await res.json(), link: res.headers.get("link") || "" };
-	}
+// ---------- GitHub API helpers ----------
+
+async function ghRest(path) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(path.startsWith("http") ? path : API + path, {
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        "user-agent": "commit-stats",
+      },
+    });
+    if ((res.status === 403 || res.status === 429) && attempt < 5) {
+      const reset = Number(res.headers.get("x-ratelimit-reset")) * 1000;
+      const wait = res.headers.get("retry-after")
+        ? Number(res.headers.get("retry-after")) * 1000
+        : reset && res.headers.get("x-ratelimit-remaining") === "0"
+          ? reset - Date.now() + 1500
+          : 5000 * (attempt + 1);
+      if (wait > 0 && wait < 3_600_000) {
+        await sleep(wait);
+        continue;
+      }
+    }
+    if (res.status >= 500 && attempt < 4) {
+      await sleep(2000 * (attempt + 1));
+      continue;
+    }
+    if (!res.ok) return { status: res.status, body: null };
+    const text = await res.text();
+    return { status: res.status, body: text ? JSON.parse(text) : null };
+  }
 }
 
-async function* pages(path) {
-	let url = path + (path.includes("?") ? "&" : "?") + "per_page=100";
-	while (url) {
-		const res = await gh(url);
-		if (!res.body) return;
-		yield Array.isArray(res.body) ? res.body : res.body.items || [];
-		url = res.link.match(/<([^>]+)>;\s*rel="next"/)?.[1];
-	}
+async function ghGraphql(query, variables = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(GRAPHQL, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        "content-type": "application/json",
+        "user-agent": "commit-stats",
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+    if ((res.status === 403 || res.status === 429) && attempt < 5) {
+      const reset = Number(res.headers.get("x-ratelimit-reset")) * 1000;
+      const wait = res.headers.get("retry-after")
+        ? Number(res.headers.get("retry-after")) * 1000
+        : reset
+          ? Math.max(2000, reset - Date.now() + 1500)
+          : 5000 * (attempt + 1);
+      if (wait > 0 && wait < 3_600_000) {
+        await sleep(wait);
+        continue;
+      }
+    }
+    if (res.status >= 500 && attempt < 4) {
+      await sleep(2000 * (attempt + 1));
+      continue;
+    }
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json) {
+      throw new Error(`GraphQL HTTP ${res.status}`);
+    }
+    if (json.errors?.length) {
+      const rateLimited = json.errors.some((e) => e.type === "RATE_LIMITED" || /rate limit/i.test(e.message || ""));
+      if (rateLimited && attempt < 5) {
+        await sleep(30_000);
+        continue;
+      }
+      // Some partial errors (e.g. an inaccessible org repo) still return usable data.
+      if (!json.data) {
+        throw new Error(`GraphQL error: ${json.errors[0].message}`);
+      }
+    }
+    const rl = json.data?.rateLimit;
+    if (rl && rl.remaining < 100 && rl.resetAt) {
+      const wait = Math.max(1000, Date.parse(rl.resetAt) - Date.now() + 1500);
+      if (wait < 3_600_000) {
+        console.log(`GraphQL rate limit low (${rl.remaining}); pausing ${Math.ceil(wait / 1000)}s...`);
+        await sleep(wait);
+      }
+    }
+    return json.data;
+  }
 }
 
-// ---------- which projects to look at ----------
+// ---------- Ledger transport (Durable Object or local in-memory fallback) ----------
 
-const me = (await gh("/user")).body;
-if (!me?.login) {
-	console.error("The token can't read its own account.");
-	process.exit(1);
-}
-const login = me.login;
+const localPrs = new Map();
+const localCommits = new Map();
 
-const repos = new Map(); // full_name -> { fork, language }
-const add = (r) => {
-	if (r?.full_name && !repos.has(r.full_name))
-		repos.set(r.full_name, { fork: !!r.fork, language: r.language || null });
-};
-
-for await (const page of pages("/user/repos?affiliation=owner,collaborator,organization_member"))
-	page.forEach(add);
-const accessible = repos.size;
-
-// Projects outside the account, such as open source contributions.
-const elsewhere = new Set();
-for await (const page of pages(`/search/commits?q=${encodeURIComponent(`author:${login}`)}`))
-	for (const c of page) if (!repos.has(c.repository?.full_name)) elsewhere.add(c.repository.full_name);
-for await (const page of pages(`/search/issues?q=${encodeURIComponent(`type:pr is:merged author:${login}`)}`)) {
-	for (const i of page) {
-		const full = i.repository_url?.split("/repos/")[1];
-		if (full && !repos.has(full)) elsewhere.add(full);
-	}
-}
-for (const full of elsewhere) add((await gh(`/repos/${full}`)).body);
-
-console.log(`Projects found: ${accessible} with access, ${repos.size - accessible} elsewhere.`);
-
-// ---------- count ----------
-
-// GitHub computes contributor stats in the background and answers 202 until
-// they're ready, so keep asking for a while.
-async function contributorStats(full) {
-	for (let i = 0; i < 12; i++) {
-		const res = await gh(`/repos/${full}/stats/contributors`, { allow202: true });
-		if (res.status === 202) { await sleep(Math.min(2000 * (i + 1), 15000)); continue; }
-		if (res.status === 204) return [];
-		return res.body ?? null;
-	}
-	return null;
+async function getRemoteCursor() {
+  if (!STATS_SECRET) return null;
+  const res = await fetch(`${STATS_ENDPOINT}/api/stats/cursor`, {
+    headers: { authorization: `Bearer ${STATS_SECRET}` },
+  });
+  if (!res.ok) throw new Error(`Failed to fetch cursor (${res.status})`);
+  return await res.json();
 }
 
-const weeks = new Map(); // week start (seconds) -> { c, a, d }
-const addWeek = (key, c, a = 0, d = 0) => {
-	const t = weeks.get(key) || { c: 0, a: 0, d: 0 };
-	t.c += c; t.a += a; t.d += d;
-	weeks.set(key, t);
-};
-const languages = new Map();
-let projects = 0, skippedForks = 0, unreadable = 0, commitsOnly = 0;
+async function flushBatch(batch, wantSummary = false) {
+  for (const pr of batch.prs || []) localPrs.set(pr.id, pr);
+  for (const c of batch.commits || []) localCommits.set(c.sha, c);
 
-for (const [full, info] of repos) {
-	if (info.fork) { skippedForks++; continue; }
-	const stats = await contributorStats(full);
-	if (!stats) { unreadable++; continue; }
-	const mine = stats.find((s) => s.author?.login?.toLowerCase() === login.toLowerCase());
-
-	let counted = 0;
-	if (mine) {
-		for (const w of mine.weeks) {
-			if (!w.c && !w.a && !w.d) continue;
-			addWeek(w.w, w.c, w.a, w.d);
-		}
-		counted = mine.total;
-		// Very large projects report commits but no line counts.
-		if (mine.total > 0 && mine.weeks.every((w) => !w.a && !w.d)) commitsOnly++;
-	} else if (stats.length >= 100) {
-		// Contributor stats stop at the top 100 people, so count commits directly.
-		for await (const page of pages(`/repos/${full}/commits?author=${encodeURIComponent(login)}`)) {
-			for (const c of page) {
-				const when = Date.parse(c.commit?.author?.date || c.commit?.committer?.date);
-				if (!when) continue;
-				const d = new Date(when);
-				d.setUTCHours(0, 0, 0, 0);
-				d.setUTCDate(d.getUTCDate() - d.getUTCDay()); // weeks start on Sunday, like GitHub's
-				addWeek(d.getTime() / 1000, 1);
-				counted++;
-			}
-		}
-		if (counted) commitsOnly++;
-	}
-	if (counted) {
-		projects++;
-		if (info.language) languages.set(info.language, (languages.get(info.language) || 0) + 1);
-	}
+  if (!STATS_SECRET) return null;
+  const url = `${STATS_ENDPOINT}/api/stats/ingest${wantSummary ? "?summary=1" : ""}`;
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${STATS_SECRET}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(batch),
+    });
+    if (res.status >= 500 && attempt < 3) {
+      await sleep(1500 * (attempt + 1));
+      continue;
+    }
+    if (!res.ok) throw new Error(`Ingest failed (${res.status})`);
+    return await res.json();
+  }
 }
 
-// ---------- pull requests ----------
+const prBuffer = [];
+const commitBuffer = [];
+const pruneBuffer = [];
+let totalPrsProcessed = 0;
+let totalDirectCommitsProcessed = 0;
 
-// Search allows 30 requests a minute.
-async function search(q) {
-	await sleep(2100);
-	const res = await gh(`/search/issues?q=${encodeURIComponent(q)}&per_page=1&sort=created&order=desc`);
-	return res.body ?? { total_count: 0, items: [] };
+async function queuePr(record) {
+  prBuffer.push(record);
+  totalPrsProcessed++;
+  if (prBuffer.length >= BATCH_SIZE) {
+    const batch = prBuffer.splice(0, prBuffer.length);
+    await flushBatch({ prs: batch });
+  }
 }
-const count = async (q) => (await search(q)).total_count;
 
-const startYear = Math.min(
-	new Date(me.created_at || Date.now()).getUTCFullYear(),
-	...[...weeks.keys()].map((w) => new Date(w * 1000).getUTCFullYear()),
+async function queueCommit(record) {
+  commitBuffer.push(record);
+  totalDirectCommitsProcessed++;
+  if (commitBuffer.length >= BATCH_SIZE) {
+    const batch = commitBuffer.splice(0, commitBuffer.length);
+    await flushBatch({ commits: batch });
+  }
+}
+
+async function queuePruneSha(sha) {
+  pruneBuffer.push(sha);
+  if (pruneBuffer.length >= BATCH_SIZE) {
+    const pruneCommitShas = pruneBuffer.splice(0, pruneBuffer.length);
+    await flushBatch({ pruneCommitShas });
+  }
+}
+
+async function flushPending() {
+  if (prBuffer.length || commitBuffer.length || pruneBuffer.length) {
+    const prs = prBuffer.splice(0, prBuffer.length);
+    const commits = commitBuffer.splice(0, commitBuffer.length);
+    const pruneCommitShas = pruneBuffer.splice(0, pruneBuffer.length);
+    await flushBatch({ prs, commits, pruneCommitShas });
+  }
+}
+
+// ---------- Step 1: Identity & cursor ----------
+
+const viewerData = await ghGraphql(`
+  query {
+    viewer { login id createdAt }
+    rateLimit { remaining resetAt cost }
+  }
+`);
+const login = viewerData.viewer?.login;
+const userId = viewerData.viewer?.id;
+const createdAt = viewerData.viewer?.createdAt || "2015-01-01T00:00:00Z";
+if (!login || !userId) {
+  console.error("The token can't read its own account.");
+  process.exit(1);
+}
+
+const emailsRes = await ghRest("/user/emails");
+const allEmails = new Set(EXTRA_EMAILS);
+if (Array.isArray(emailsRes.body)) {
+  for (const e of emailsRes.body) {
+    if (e?.email && e.verified) allEmails.add(e.email.toLowerCase());
+  }
+}
+
+const runStartedAt = new Date().toISOString();
+const cursorState = await getRemoteCursor();
+const isBackfill = FORCE_BACKFILL || !cursorState?.cursor;
+const sinceIso = isBackfill
+  ? null
+  : new Date(Math.max(0, Date.parse(cursorState.cursor) - OVERLAP_MS)).toISOString();
+const sourceTag = isBackfill ? "backfill" : "sync";
+
+console.log(
+  `Mode: ${isBackfill ? "backfill" : `incremental since ${sinceIso}`} (${STATS_SECRET ? "Durable Object ledger" : "local only"}).`,
 );
-const thisYear = new Date().getUTCFullYear();
-const who = `author:${login}`;
 
-const prTotals = {
-	opened: await count(`type:pr ${who}`),
-	merged: await count(`type:pr ${who} is:merged`),
-	open: await count(`type:pr ${who} is:open`),
-	reviewed: await count(`type:pr reviewed-by:${login} -${who}`),
-	issues: await count(`type:issue ${who}`),
+// ---------- Step 2: Merged Pull Requests (pre-squash commits + filtered file diffs) ----------
+
+const PR_SEARCH_QUERY = `
+  query($q: String!, $after: String) {
+    rateLimit { remaining resetAt cost }
+    search(query: $q, type: ISSUE, first: 50, after: $after) {
+      issueCount
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        ... on PullRequest {
+          id
+          mergedAt
+          commits { totalCount }
+          repository {
+            nameWithOwner
+            primaryLanguage { name }
+          }
+          files(first: 100) {
+            pageInfo { hasNextPage endCursor }
+            nodes { path additions deletions }
+          }
+        }
+      }
+    }
+  }
+`;
+
+const PR_MORE_FILES_QUERY = `
+  query($id: ID!, $after: String!) {
+    rateLimit { remaining resetAt cost }
+    node(id: $id) {
+      ... on PullRequest {
+        files(first: 100, after: $after) {
+          pageInfo { hasNextPage endCursor }
+          nodes { path additions deletions }
+        }
+      }
+    }
+  }
+`;
+
+async function fetchRemainingPrFiles(prId, startCursor) {
+  const extra = [];
+  let cursor = startCursor;
+  while (cursor) {
+    const data = await ghGraphql(PR_MORE_FILES_QUERY, { id: prId, after: cursor });
+    const conn = data.node?.files;
+    if (!conn) break;
+    if (Array.isArray(conn.nodes)) extra.push(...conn.nodes);
+    cursor = conn.pageInfo?.hasNextPage ? conn.pageInfo.endCursor : null;
+  }
+  return extra;
+}
+
+async function fetchPrWindow(startIso, endIso) {
+  const q = `type:pr is:merged author:${login} merged:${startIso}..${endIso}`;
+  const firstPage = await ghGraphql(PR_SEARCH_QUERY, { q, after: null });
+  const search = firstPage.search;
+  if (!search || search.issueCount === 0) return;
+
+  // GitHub Search caps results at 1,000 per query. Split the time window if near the cap.
+  const startMs = Date.parse(startIso);
+  const endMs = Date.parse(endIso);
+  if (search.issueCount > 950 && endMs - startMs > 3_600_000) {
+    const midMs = Math.floor((startMs + endMs) / 2);
+    const midIso = new Date(midMs).toISOString();
+    const nextIso = new Date(midMs + 1000).toISOString();
+    await fetchPrWindow(startIso, midIso);
+    await fetchPrWindow(nextIso, endIso);
+    return;
+  }
+
+  let page = search;
+  while (page) {
+    for (const pr of page.nodes || []) {
+      if (!pr?.id || !pr.mergedAt || !pr.repository?.nameWithOwner) continue;
+      const files = [...(pr.files?.nodes || [])];
+      if (pr.files?.pageInfo?.hasNextPage && pr.files.pageInfo.endCursor) {
+        files.push(...(await fetchRemainingPrFiles(pr.id, pr.files.pageInfo.endCursor)));
+      }
+      const { additions, deletions } = sumFilteredFiles(files);
+      await queuePr({
+        id: pr.id,
+        repoHash: hashRepo(pr.repository.nameWithOwner),
+        mergedAt: pr.mergedAt,
+        commits: Math.max(1, pr.commits?.totalCount || 1),
+        additions,
+        deletions,
+        language: pr.repository.primaryLanguage?.name || null,
+        source: sourceTag,
+      });
+    }
+    if (!page.pageInfo?.hasNextPage || !page.pageInfo.endCursor) break;
+    const next = await ghGraphql(PR_SEARCH_QUERY, { q, after: page.pageInfo.endCursor });
+    page = next.search;
+  }
+}
+
+if (isBackfill) {
+  // Walk year-by-year from account creation to now (splitting automatically if any year > 950 PRs).
+  const startYear = new Date(createdAt).getUTCFullYear();
+  const endYear = new Date(runStartedAt).getUTCFullYear();
+  for (let y = startYear; y <= endYear; y++) {
+    const from = `${y}-01-01T00:00:00Z`;
+    const to = y === endYear ? runStartedAt : `${y}-12-31T23:59:59Z`;
+    await fetchPrWindow(from, to);
+  }
+} else {
+  await fetchPrWindow(sinceIso, runStartedAt);
+}
+await flushPending();
+console.log(`Merged PRs processed: ${n(totalPrsProcessed)}.`);
+
+// ---------- Step 3: Direct commits (default-branch commits not part of a merged PR) ----------
+
+const REPOS_QUERY = `
+  query($after: String) {
+    rateLimit { remaining resetAt cost }
+    viewer {
+      repositories(
+        first: 100
+        after: $after
+        affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+        orderBy: { field: PUSHED_AT, direction: DESC }
+      ) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          nameWithOwner
+          isFork
+          isEmpty
+          pushedAt
+          primaryLanguage { name }
+        }
+      }
+    }
+  }
+`;
+
+const HISTORY_QUERY = `
+  query($owner: String!, $name: String!, $after: String, $since: GitTimestamp, $author: CommitAuthor) {
+    rateLimit { remaining resetAt cost }
+    repository(owner: $owner, name: $name) {
+      defaultBranchRef {
+        target {
+          ... on Commit {
+            history(first: 100, after: $after, since: $since, author: $author) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                oid
+                committedDate
+                additions
+                deletions
+                parents(first: 2) { totalCount }
+                associatedPullRequests(first: 5) {
+                  nodes {
+                    merged
+                    author { login }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+const repos = [];
+let repoCursor = null;
+while (true) {
+  const data = await ghGraphql(REPOS_QUERY, { after: repoCursor });
+  const conn = data.viewer?.repositories;
+  if (!conn) break;
+  let reachedCutoff = false;
+  for (const r of conn.nodes || []) {
+    if (!r?.nameWithOwner || r.isEmpty || r.isFork) continue;
+    if (sinceIso && r.pushedAt && r.pushedAt < sinceIso) {
+      reachedCutoff = true;
+      break;
+    }
+    repos.push(r);
+  }
+  if (reachedCutoff || !conn.pageInfo?.hasNextPage || !conn.pageInfo.endCursor) break;
+  repoCursor = conn.pageInfo.endCursor;
+}
+
+const authorFilters = [{ id: userId }];
+if (EXTRA_EMAILS.length) {
+  authorFilters.push({ emails: EXTRA_EMAILS });
+}
+
+for (const repo of repos) {
+  const [owner, name] = repo.nameWithOwner.split("/");
+  const repoHash = hashRepo(repo.nameWithOwner);
+  const language = repo.primaryLanguage?.name || null;
+  const seenInRepo = new Set();
+
+  for (const author of authorFilters) {
+    let histCursor = null;
+    while (true) {
+      let data;
+      try {
+        data = await ghGraphql(HISTORY_QUERY, {
+          owner,
+          name,
+          after: histCursor,
+          since: sinceIso,
+          author,
+        });
+      } catch {
+        break;
+      }
+      const hist = data.repository?.defaultBranchRef?.target?.history;
+      if (!hist) break;
+
+      for (const c of hist.nodes || []) {
+        if (!c?.oid || seenInRepo.has(c.oid)) continue;
+        seenInRepo.add(c.oid);
+
+        // Skip merge commits (2+ parents)
+        if ((c.parents?.totalCount || 0) > 1) continue;
+
+        // Skip commits already counted via a merged PR authored by this user (and prune any stray webhook row)
+        const inOwnMergedPr = (c.associatedPullRequests?.nodes || []).some(
+          (p) => p?.merged && p.author?.login?.toLowerCase() === login.toLowerCase(),
+        );
+        if (inOwnMergedPr) {
+          await queuePruneSha(c.oid);
+          continue;
+        }
+
+        let additions = Number(c.additions) || 0;
+        let deletions = Number(c.deletions) || 0;
+
+        // Fetch per-file diff to filter out lockfiles/generated noise on non-trivial direct commits.
+        if (additions + deletions > 200) {
+          const detail = await ghRest(`/repos/${owner}/${name}/commits/${c.oid}`);
+          if (Array.isArray(detail.body?.files)) {
+            const filtered = sumFilteredFiles(
+              detail.body.files.map((f) => ({
+                path: f.filename || "",
+                additions: f.additions || 0,
+                deletions: f.deletions || 0,
+              })),
+            );
+            additions = filtered.additions;
+            deletions = filtered.deletions;
+          }
+        }
+
+        await queueCommit({
+          sha: c.oid,
+          repoHash,
+          committedAt: c.committedDate,
+          additions,
+          deletions,
+          language,
+          source: sourceTag,
+        });
+      }
+
+      if (!hist.pageInfo?.hasNextPage || !hist.pageInfo.endCursor) break;
+      histCursor = hist.pageInfo.endCursor;
+    }
+  }
+}
+
+await flushPending();
+console.log(`Direct commits processed across ${n(repos.length)} repositories: ${n(totalDirectCommitsProcessed)}.`);
+
+// ---------- Step 4: PR extras (opened, open, reviewed, issues) in one GraphQL call ----------
+
+const startYear = new Date(createdAt).getUTCFullYear();
+const thisYear = new Date(runStartedAt).getUTCFullYear();
+const yearsToQuery = isBackfill
+  ? Array.from({ length: thisYear - startYear + 1 }, (_, i) => startYear + i)
+  : [thisYear];
+
+const yearAliases = yearsToQuery
+  .map((y) => `y${y}: search(query: "type:pr author:${login} created:${y}-01-01..${y}-12-31", type: ISSUE, first: 1) { issueCount }`)
+  .join("\n");
+
+const extrasData = await ghGraphql(`
+  query {
+    opened: search(query: "type:pr author:${login}", type: ISSUE, first: 1) { issueCount }
+    open: search(query: "type:pr author:${login} is:open", type: ISSUE, first: 1) { issueCount }
+    reviewed: search(query: "type:pr reviewed-by:${login} -author:${login}", type: ISSUE, first: 1) { issueCount }
+    issues: search(query: "type:issue author:${login}", type: ISSUE, first: 1) { issueCount }
+    ${yearAliases}
+  }
+`);
+
+const openedByYear = {};
+for (const y of yearsToQuery) {
+  const count = extrasData[`y${y}`]?.issueCount ?? 0;
+  if (count > 0) openedByYear[String(y)] = count;
+}
+
+const prExtras = {
+  opened: extrasData.opened?.issueCount ?? 0,
+  open: extrasData.open?.issueCount ?? 0,
+  reviewed: extrasData.reviewed?.issueCount ?? 0,
+  issues: extrasData.issues?.issueCount ?? 0,
+  openedByYear,
 };
 
-const prYears = [];
-for (let y = startYear; y <= thisYear; y++) {
-	const range = `${y}-01-01..${y}-12-31`;
-	const opened = await count(`type:pr ${who} created:${range}`);
-	const merged = await count(`type:pr ${who} is:merged merged:${range}`);
-	if (opened || merged) prYears.push({ year: y, opened, merged });
+// ---------- Step 5: Advance cursor and write public/stats.json ----------
+
+function buildLocalSummary() {
+  const yearMap = new Map();
+  const prMergedByYear = new Map();
+  const repoSet = new Set();
+  const weekSet = new Set();
+  const repoLang = new Map();
+
+  const weekOf = (iso) => {
+    const d = new Date(Date.parse(iso));
+    d.setUTCHours(0, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+    return Math.floor(d.getTime() / 1000);
+  };
+
+  for (const pr of localPrs.values()) {
+    const year = new Date(Date.parse(pr.mergedAt)).getUTCFullYear();
+    repoSet.add(pr.repoHash);
+    weekSet.add(weekOf(pr.mergedAt));
+    if (pr.language && !repoLang.has(pr.repoHash)) repoLang.set(pr.repoHash, pr.language);
+    prMergedByYear.set(year, (prMergedByYear.get(year) || 0) + 1);
+    const cur = yearMap.get(year) || { year, commits: 0, additions: 0, deletions: 0 };
+    cur.commits += pr.commits;
+    cur.additions += pr.additions;
+    cur.deletions += pr.deletions;
+    yearMap.set(year, cur);
+  }
+
+  for (const c of localCommits.values()) {
+    const year = new Date(Date.parse(c.committedAt)).getUTCFullYear();
+    repoSet.add(c.repoHash);
+    weekSet.add(weekOf(c.committedAt));
+    if (c.language && !repoLang.has(c.repoHash)) repoLang.set(c.repoHash, c.language);
+    const cur = yearMap.get(year) || { year, commits: 0, additions: 0, deletions: 0 };
+    cur.commits += 1;
+    cur.additions += c.additions;
+    cur.deletions += c.deletions;
+    yearMap.set(year, cur);
+  }
+
+  const years = [...yearMap.values()].sort((a, b) => a.year - b.year);
+  let commits = 0;
+  let additions = 0;
+  let deletions = 0;
+  for (const y of years) {
+    commits += y.commits;
+    additions += y.additions;
+    deletions += y.deletions;
+  }
+
+  const langCounts = new Map();
+  for (const lang of repoLang.values()) langCounts.set(lang, (langCounts.get(lang) || 0) + 1);
+  const languages = [...langCounts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([name, projects]) => ({ name, projects }));
+
+  const prYearKeys = new Set([...prMergedByYear.keys(), ...Object.keys(openedByYear).map(Number)]);
+  const prYears = [...prYearKeys]
+    .sort((a, b) => a - b)
+    .map((y) => {
+      const merged = prMergedByYear.get(y) || 0;
+      return { year: y, opened: Math.max(merged, openedByYear[String(y)] || 0), merged };
+    });
+
+  return {
+    updated: runStartedAt.slice(0, 10),
+    cursor: runStartedAt,
+    totals: {
+      commits,
+      additions,
+      deletions,
+      net: additions - deletions,
+      projects: repoSet.size,
+      activeWeeks: weekSet.size,
+      firstYear: years[0]?.year ?? null,
+    },
+    years,
+    languages,
+    pullRequests: {
+      totals: {
+        opened: Math.max(localPrs.size, prExtras.opened),
+        merged: localPrs.size,
+        open: prExtras.open,
+        reviewed: prExtras.reviewed,
+        issues: prExtras.issues,
+      },
+      years: prYears,
+    },
+    coverage: {
+      source: "ledger",
+      prs: localPrs.size,
+      directCommits: localCommits.size,
+      backfilledAt: isBackfill ? runStartedAt : null,
+    },
+  };
 }
-console.log(`Pull requests: ${prTotals.opened} opened, ${prTotals.merged} merged.`);
 
-// ---------- write ----------
-
-const years = new Map();
-let commits = 0, additions = 0, deletions = 0;
-for (const [w, t] of weeks) {
-	if (!t.c && !t.a && !t.d) continue;
-	const y = new Date(w * 1000).getUTCFullYear();
-	const yt = years.get(y) || { year: y, commits: 0, additions: 0, deletions: 0 };
-	yt.commits += t.c; yt.additions += t.a; yt.deletions += t.d;
-	years.set(y, yt);
-	commits += t.c; additions += t.a; deletions += t.d;
+let summary;
+if (STATS_SECRET) {
+  const finalRes = await flushBatch(
+    {
+      cursor: runStartedAt,
+      backfillComplete: isBackfill,
+      prExtras,
+    },
+    true,
+  );
+  summary = finalRes.summary;
+} else {
+  summary = buildLocalSummary();
 }
-const yearList = [...years.values()].sort((a, b) => a.year - b.year);
-const activeWeeks = [...weeks.values()].filter((t) => t.c > 0).length;
-const updated = new Date().toISOString().slice(0, 10);
 
-const stats = {
-	updated,
-	totals: {
-		commits, additions, deletions, net: additions - deletions,
-		projects, activeWeeks, firstYear: yearList[0]?.year ?? null,
-	},
-	years: yearList,
-	languages: [...languages].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-		.slice(0, 8).map(([name, projects]) => ({ name, projects })),
-	pullRequests: {
-		totals: prTotals,
-		years: prYears,
-	},
-	coverage: { skippedForks, unreadable, commitsOnly, searchLimit: SEARCH_LIMIT },
-};
+writeFileSync(join(OUT, "stats.json"), JSON.stringify(summary, null, 2) + "\n");
 
-const n = (x) => x.toLocaleString("en-US");
-
-writeFileSync(join(OUT, "stats.json"), JSON.stringify(stats, null, 2) + "\n");
-
-// The header on every page reads these totals when `bun run index` builds it.
-console.log(`Counted ${n(commits)} commits in ${n(projects)} projects (+${n(additions)} / -${n(deletions)}). Skipped ${skippedForks} forks, ${unreadable} unreadable, ${commitsOnly} without line counts.`);
+console.log(
+  `Totals: ${n(summary.totals.commits)} commits, ${n(summary.pullRequests.totals.merged)} merged PRs, ` +
+    `+${n(summary.totals.additions)} / -${n(summary.totals.deletions)} across ${n(summary.totals.projects)} projects ` +
+    `(ledger: ${n(summary.coverage.prs)} PRs, ${n(summary.coverage.directCommits)} direct commits).`,
+);

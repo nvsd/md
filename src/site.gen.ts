@@ -1,6 +1,6 @@
 // Written by `bun run index`: what every page links, so the Worker's pages match the built ones.
 import type { SiteConfig } from "./shared";
-export const SCRIPT = "/js/site.14f3dc886a.js";
+export const SCRIPT = "/js/site.233687716b.js";
 export const SITE: SiteConfig = {
   "name": "Zack Novosad",
   "host": "zack.md",
@@ -17,5 +17,5 @@ export const SITE: SiteConfig = {
     }
   ],
   "hasVoice": true,
-  "hasStats": false
+  "hasStats": true
 };

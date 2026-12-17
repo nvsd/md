@@ -19,7 +19,7 @@ export const WARN: [string, RegExp][] = [
   ["money", /[$€£]\s?\d/],
 ];
 
-const SKIP = new Set(["id", "date", "updated"]);
+const SKIP = new Set(["id", "date", "updated", "started_at", "ended_at"]);
 const escRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function walkStrings(key: string, value: unknown, visit: (path: string, s: string) => void): void {
@@ -28,7 +28,10 @@ function walkStrings(key: string, value: unknown, visit: (path: string, s: strin
   } else if (Array.isArray(value)) {
     for (const item of value) walkStrings(key, item, visit);
   } else if (value && typeof value === "object") {
-    for (const [k, v] of Object.entries(value)) walkStrings(`${key}.${k}`, v, visit);
+    for (const [k, v] of Object.entries(value)) {
+      if (SKIP.has(k)) continue;
+      walkStrings(key ? `${key}.${k}` : k, v, visit);
+    }
   }
 }
 
@@ -47,19 +50,16 @@ export function scanCardDetailed(
     .filter((kw) => kw.length >= 2)
     .map((kw) => [`keyword "${kw}"`, new RegExp(`\\b${escRegex(kw)}\\b`, "i")]);
 
-  for (const [k, v] of Object.entries(card)) {
-    if (SKIP.has(k)) continue;
-    walkStrings(k, v, (path, s) => {
-      for (const [name, re] of BLOCK) {
-        const m = s.match(re);
-        if (m) blocks.push(`${path}: ${name} ("${m[0].slice(0, 40)}")`);
-      }
-      for (const [name, re] of [...WARN, ...kwRules]) {
-        const m = s.match(re);
-        if (m) warnings.push(`${path}: ${name} ("${m[0].slice(0, 40)}")`);
-      }
-    });
-  }
+  walkStrings("", card, (path, s) => {
+    for (const [name, re] of BLOCK) {
+      const m = s.match(re);
+      if (m) blocks.push(`${path}: ${name} ("${m[0].slice(0, 40)}")`);
+    }
+    for (const [name, re] of [...WARN, ...kwRules]) {
+      const m = s.match(re);
+      if (m) warnings.push(`${path}: ${name} ("${m[0].slice(0, 40)}")`);
+    }
+  });
   return { blocks, warnings };
 }
 
