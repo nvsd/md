@@ -37,10 +37,10 @@ type CardSource = {
   tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
 };
 type Card = {
-  id: string; date: string; updated?: string; project: string; title: string;
-  problem?: string; result?: string; summary: string;
-  kind: string; built: string[]; libraries: string[]; tools: string[]; skills: string[];
-  languages: string[]; highlights: string[]; source?: CardSource;
+  id: string; date: string; updated?: string; domain?: string; project?: string; title: string;
+  takeaway?: string; problem?: string; result?: string; summary?: string;
+  kind: string; built?: string[]; libraries?: string[]; tools?: string[]; skills: string[];
+  languages?: string[]; highlights?: string[]; source?: CardSource;
 };
 type Decision = "approved" | "rejected";
 
@@ -505,7 +505,7 @@ async function workPage(env: Env): Promise<string> {
   }
   const timeline = [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c, false)}</article>`).join("\n")}`).join("\n");
 
-  return layout("Work", `<p class="muted">Problems solved and outcomes shipped across my AI sessions.</p>
+  return layout("Work", `<p class="muted">Things I've been building, exploring, and learning across my AI sessions.</p>
 <section class="stack">${stack}</section>
 ${timeline}`);
 }
@@ -596,28 +596,37 @@ function sourceLine(s?: CardSource): string {
 }
 
 function cardBody(c: Card, showBacking = false): string {
-  const list = (xs: string[]) => (xs.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
-  const header = [c.date, c.project, c.kind, c.source?.app].filter(Boolean).map((x) => esc(x!)).join(" · ");
-  const outcome = c.problem || c.result
-    ? `${c.problem ? `<p><strong>Problem</strong> ${esc(c.problem)}</p>` : ""}
+  const list = (xs?: string[]) => (xs?.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
+  const header = [c.date, c.domain, c.project, c.kind, c.source?.app].filter(Boolean).map((x) => esc(x!)).join(" · ");
+  const lead = c.takeaway
+    ? `<p>${esc(c.takeaway)}</p>`
+    : c.problem || c.result
+      ? `${c.problem ? `<p><strong>Problem</strong> ${esc(c.problem)}</p>` : ""}
   ${c.result ? `<p><strong>Result</strong> ${esc(c.result)}</p>` : ""}`
-    : `<p>${esc(c.summary)}</p>`;
+      : c.summary ? `<p>${esc(c.summary)}</p>` : "";
   const skillChips = c.skills.length
     ? `<p>${c.skills.map((x) => `<span class="chip">${esc(x)}</span>`).join(" ")}</p>`
     : "";
   let backing = "";
   if (showBacking) {
-    const techChips = [...c.languages, ...c.libraries, ...c.tools].map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
-    backing = `<details><summary class="muted">Backing details</summary>
-    <p>${esc(c.summary)}</p>
-    ${list(c.built)}
-    ${c.highlights.length ? `<p class="muted">Highlights</p>${list(c.highlights)}` : ""}
-    ${techChips ? `<p>${techChips}</p>` : ""}
+    const techChips = [...(c.languages ?? []), ...(c.libraries ?? []), ...(c.tools ?? [])].map((x) => `<span class="chip">${esc(x)}</span>`).join(" ");
+    const parts = [
+      c.problem ? `<p><strong>Problem</strong> ${esc(c.problem)}</p>` : "",
+      c.result ? `<p><strong>Result</strong> ${esc(c.result)}</p>` : "",
+      c.summary ? `<p>${esc(c.summary)}</p>` : "",
+      list(c.built),
+      c.highlights?.length ? `<p class="muted">Highlights</p>${list(c.highlights)}` : "",
+      techChips ? `<p>${techChips}</p>` : "",
+    ].filter(Boolean);
+    if (parts.length) {
+      backing = `<details><summary class="muted">Backing details</summary>
+    ${parts.join("\n    ")}
   </details>`;
+    }
   }
   return `<p class="muted">${header}</p>
   <h3>${esc(c.title)}</h3>
-  ${outcome}
+  ${lead}
   ${skillChips}
   ${sourceLine(c.source)}
   ${backing}`;

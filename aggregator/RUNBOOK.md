@@ -70,19 +70,20 @@ session id filled in:
 >   `"project": "Private project"`.
 > - Return `skip` for sessions that are personal, trivial (no real work),
 >   or mostly secret/credential handling with nothing else to show.
-> - Write `problem` (1-2 plain sentences on the user, product, or business
->   problem being solved) and `result` (1-2 plain sentences on the outcome
->   and why it matters). Keep `problem` and `result` free of code mechanics
->   and low-level implementation weeds. Keep `summary`, `built`, and
->   `highlights` as backing data in the repo for search and analytics.
-> - Libraries = packages/frameworks actually used (e.g. "Hono", "Yjs").
->   Tools = platforms/services (e.g. "Cloudflare Workers", "Linear").
->   Skills = canonical names from `aggregator/skills.json` only (2 to 6 per
->   card, chosen from the categorized taxonomy so counts and charts stay
->   clean).
-> - Length limits: title 90 chars, problem 240, result 240, summary 400
->   (2-3 sentences), each `built` item 120, each highlight 160; see the
->   schema for the rest.
+> - Cards cover any kind of AI conversation (engineering, product, design,
+>   ai, startups, finance, marketing, creative, learning, or personal
+>   interests), not only coding sessions.
+> - Required on every card: `domain`, `kind` (`build`, `fix`, `explore`,
+>   `learn`, `create`, `write`, `plan`, `ops`), `title`, `takeaway` (1-2
+>   plain sentences on what the conversation was about and what came out of
+>   it), and `skills` (2 to 6 canonical names from `aggregator/skills.json`).
+> - Optional backing fields (include only when relevant): `project`,
+>   `problem`, `result`, `summary`, `built`, `highlights`, `libraries`,
+>   `tools`, `languages`. Keep backing data in the repo for charts and
+>   future search, without forcing coding fields onto general sessions.
+> - Length limits: title 90 chars, takeaway 280, problem 240, result 240,
+>   summary 400, each `built` item 120, each highlight 160; see the schema
+>   for the rest.
 > - Include `source` metadata when available: `app` (e.g. "Claude Code",
 >   "Antigravity"), `models` (human-readable model names used),
 >   `started_at` and `ended_at` (ISO 8601 UTC), `duration_seconds`,
