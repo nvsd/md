@@ -126,7 +126,8 @@ main {
 .folder[open] > .dir .tw { rotate: 90deg; }
 .dir:hover .tw { color: var(--fg); }
 /* Opening and closing slides, now that height can animate to auto. */
-.folder::details-content { height: 0; overflow: clip; transition: height .2s ease, content-visibility .2s allow-discrete; }
+/* The clip has to reach the page margin too, or a row's hover tint, which runs out to the stripes' edges, gets cut short. */
+.folder::details-content { height: 0; overflow: clip; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); transition: height .2s ease, content-visibility .2s allow-discrete; }
 .folder[open]::details-content { height: auto; }
 
 .files { padding-left: var(--indent); }
