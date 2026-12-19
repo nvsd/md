@@ -1,11 +1,11 @@
 {
-  "updated": "2026-12-18",
-  "cursor": "2026-12-18T18:11:41.367Z",
+  "updated": "2026-12-19",
+  "cursor": "2026-12-19T17:41:44.596Z",
   "totals": {
-    "commits": 62744,
-    "additions": 7853237,
-    "deletions": 4181682,
-    "net": 3671555,
+    "commits": 62816,
+    "additions": 7888709,
+    "deletions": 4202137,
+    "net": 3686572,
     "projects": 55,
     "activeWeeks": 57,
     "firstYear": 2020
@@ -31,9 +31,9 @@
     },
     {
       "year": 2026,
-      "commits": 62247,
-      "additions": 7627063,
-      "deletions": 4090357
+      "commits": 62319,
+      "additions": 7662535,
+      "deletions": 4110812
     }
   ],
   "languages": [
@@ -64,9 +64,9 @@
   ],
   "pullRequests": {
     "totals": {
-      "opened": 8718,
-      "merged": 8485,
-      "open": 8,
+      "opened": 8759,
+      "merged": 8511,
+      "open": 13,
       "reviewed": 13,
       "issues": 548
     },
@@ -88,15 +88,15 @@
       },
       {
         "year": 2026,
-        "opened": 8683,
-        "merged": 8459
+        "opened": 8724,
+        "merged": 8485
       }
     ]
   },
   "coverage": {
     "source": "ledger",
-    "prs": 8485,
-    "directCommits": 365,
+    "prs": 8511,
+    "directCommits": 366,
     "backfilledAt": "2026-12-17T11:14:40.155Z"
   }
 }
