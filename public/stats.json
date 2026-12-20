@@ -1,13 +1,13 @@
 {
-  "updated": "2026-12-19",
-  "cursor": "2026-12-19T17:41:44.596Z",
+  "updated": "2026-12-20",
+  "cursor": "2026-12-20T17:50:28.723Z",
   "totals": {
-    "commits": 62816,
-    "additions": 7888709,
-    "deletions": 4202137,
-    "net": 3686572,
-    "projects": 55,
-    "activeWeeks": 57,
+    "commits": 63075,
+    "additions": 7932727,
+    "deletions": 4766456,
+    "net": 3166271,
+    "projects": 56,
+    "activeWeeks": 58,
     "firstYear": 2020
   },
   "years": [
@@ -31,9 +31,9 @@
     },
     {
       "year": 2026,
-      "commits": 62319,
-      "additions": 7662535,
-      "deletions": 4110812
+      "commits": 62578,
+      "additions": 7706553,
+      "deletions": 4675131
     }
   ],
   "languages": [
@@ -43,7 +43,7 @@
     },
     {
       "name": "Rust",
-      "projects": 5
+      "projects": 6
     },
     {
       "name": "Swift",
@@ -64,9 +64,9 @@
   ],
   "pullRequests": {
     "totals": {
-      "opened": 8759,
-      "merged": 8511,
-      "open": 13,
+      "opened": 8788,
+      "merged": 8545,
+      "open": 8,
       "reviewed": 13,
       "issues": 548
     },
@@ -88,14 +88,14 @@
       },
       {
         "year": 2026,
-        "opened": 8724,
-        "merged": 8485
+        "opened": 8753,
+        "merged": 8519
       }
     ]
   },
   "coverage": {
     "source": "ledger",
-    "prs": 8511,
+    "prs": 8545,
     "directCommits": 366,
     "backfilledAt": "2026-12-17T11:14:40.155Z"
   }
