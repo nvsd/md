@@ -1268,7 +1268,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     : `<p class="lede">No sessions matched that filter. <a href="/work">Show everything</a></p>`;
 
   const page = layout("Work", `<h1 class="ftitle">work/</h1>
-<p class="lede">Live log of what ${esc(SITE.name)} has been building, published automatically after privacy checks.</p>
+<h2 class="mhead first">Across all sessions</h2>
 ${workTelemetryLine(cards)}
 <section class="facets" aria-label="Filter by">${facets}</section>
 ${filterNote}
@@ -1349,8 +1349,8 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
 
   const pBadge = presenceHtml(presence);
   const body = `<h1 class="ftitle">stats/</h1>
-<p class="lede">Everything shipped across ${fmt(summary.totals.projects)} projects in ${fmt(summary.totals.activeWeeks)} active weeks.${pBadge ? ` <span class="presence">${pBadge}</span>` : ""}</p>
-<ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li></ul>
+${pBadge ? `<p class="presence">${pBadge}</p>` : ""}
+<ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li><li><b>${fmt(summary.totals.projects)}</b> projects</li><li><b>${fmt(summary.totals.activeWeeks)}</b> active weeks</li></ul>
 <h2 class="mhead">${weekly.length >= 3 ? `Recent activity<span>last ${weekly.length} weeks</span>` : "Activity by year"}</h2>
 ${chartSvg}
 <h2 class="mhead">Human visits vs. agent reads</h2>
@@ -1358,8 +1358,7 @@ ${audienceSplitHtml(humanTotal, agentTotal)}
 <h2 class="mhead">Languages<span>projects</span></h2>
 ${languageBarsHtml(summary.languages)}
 <h2 class="mhead">By year</h2>
-<table class="stats-table"><thead><tr><th>Year</th><th>Commits</th><th><abbr title="Pull requests">PRs</abbr> merged</th><th>Added</th><th>Removed</th></tr></thead><tbody>${rows}</tbody></table>
-<p class="lede">How this is counted: updated live from GitHub webhooks and periodic sync into a single SQLite ledger. Lockfiles, generated files, and forks are stripped out, pre-squash commits on merged pull requests are preserved, and repository names are hashed before storage.</p>`;
+<table class="stats-table"><thead><tr><th>Year</th><th>Commits</th><th><abbr title="Pull requests">PRs</abbr> merged</th><th>Added</th><th>Removed</th></tr></thead><tbody>${rows}</tbody></table>`;
 
   return htmlReply(req, layout("Stats", body, { heading: false }), {
     cache: "public, max-age=30, stale-while-revalidate=120",
