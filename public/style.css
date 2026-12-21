@@ -335,30 +335,42 @@ main.page { font-size: var(--text-sm); }
   & span { font-weight: 400; color: var(--mu); }
 }
 
-/* Filters: a facet name, its most used values, and a disclosure for the rest. */
-.facets { display: grid; row-gap: 2px; }
-.facet-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); column-gap: var(--gap); }
-.fk { font: 600 var(--text-xs)/1.5rem var(--mono); }
-/* Value links here sit closer than the label links under a file. */
+/* Filters: each facet is a narrow bar chart. Charts sit side by side as room allows. */
+.facets { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 28px var(--gap); }
+.fk {
+  display: flex; justify-content: space-between; align-items: baseline;
+  padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+  font: 600 var(--text-xs)/1rem var(--mono);
+  & span { font-weight: 400; color: var(--mu); }
+}
+/* A row is the value and its count, with a thin bar under it as wide as its share of the top value. */
+.brows a {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline;
+  padding: 3px 0 6px;
+  font: var(--text-xs)/1.25rem var(--mono); color: var(--mu);
+  background:
+    linear-gradient(var(--line-strong), var(--line-strong)) 0 100% / var(--p) 2px no-repeat,
+    linear-gradient(var(--tint), var(--tint)) 0 100% / 100% 2px no-repeat;
+  transition: color .12s ease;
+}
+.brows a:hover, .brows a[aria-current] { color: var(--fg); background-image: linear-gradient(var(--fg), var(--fg)), linear-gradient(var(--tint), var(--tint)); }
+.brows a[aria-current] .bl { font-weight: 600; }
+.bl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.bc { text-align: right; }
+.fmore .narrow, .fmore.phone { display: none; }
+.fmore > summary {
+  width: fit-content; list-style: none; cursor: pointer; margin-top: 4px;
+  font: var(--text-xs)/1.5rem var(--mono); color: var(--mu); transition: color .12s ease;
+  &::-webkit-details-marker { display: none; }
+  &:hover { color: var(--fg); }
+  &:hover .arr { translate: 3px 0; }
+}
+.fmore[open] > summary { display: none; }
+
+/* Skill links under a session sit close and stay quiet until hovered. */
 .page .tags { margin: 0; padding: 0; line-height: 1.5rem; }
 .page .tags a { padding-block: 0; text-decoration-color: transparent; }
 .page .tags a:hover { text-decoration-color: currentColor; }
-.fmore .narrow, .fmore.phone { display: none; }
-.fv { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px; }
-.fv > .tags { display: contents; }
-.tags .ct { margin-left: .6ch; opacity: .6; }
-.tags a[aria-current] { color: var(--fg); text-decoration-color: currentColor; }
-/* The rest of a facet opens on its own line under the first few. */
-.fmore[open] { flex-basis: 100%; }
-.fmore > summary {
-  width: fit-content; list-style: none; cursor: pointer;
-  font: var(--text-xs)/1.5rem var(--mono); color: var(--fg); transition: color .12s ease;
-  &::-webkit-details-marker { display: none; }
-  & .arr { color: var(--mu); }
-  &:hover .arr { color: var(--fg); translate: 3px 0; }
-}
-.fmore[open] > summary { display: none; }
-.fmore .tags { margin: 0; padding: 0; }
 
 .filtered {
   display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-top: 20px;
@@ -385,7 +397,6 @@ main.page { font-size: var(--text-sm); }
 .later::details-content { transition: content-visibility .2s allow-discrete; }
 
 /* Stats: the chart, bars, and table sit on the same grid as everything else. */
-.page .chart { margin: 16px 0 0; }
 .page .split { margin: 12px 0 0; }
 .page .split .muted { font-size: var(--text-xs); font-family: var(--mono); }
 .page .bars { margin: 12px 0 0; }
@@ -393,23 +404,23 @@ main.page { font-size: var(--text-sm); }
 .page .stats-table th { font-size: .75rem; }
 .page .stats-table abbr { text-decoration: none; }
 .page .stats-table + .lede { margin-top: 40px; font-size: var(--text-xs); }
-.ch-legend .lg-axis { opacity: .6; margin-right: 12px; }
 
 @container (max-width: 560px) {
-  .facet-row { grid-template-columns: 1fr; }
-  .facet-row + .facet-row { margin-top: 8px; }
-  .fv > .tags .wide { display: none; }
-  .fv:has(.fmore[open]) > .tags .wide { display: inline; }
+  /* On a phone the charts sit in one row you swipe through, so the sessions stay near the top. */
+  .facets {
+    grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 78%; align-items: start; gap: 20px;
+    overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: var(--pad); scrollbar-width: none;
+    margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad);
+  }
+  .fchart { scroll-snap-align: start; }
+  .brows .wide { display: none; }
+  .fchart:has(.fmore[open]) .brows .wide { display: block; }
   .fmore.phone { display: block; }
   .fmore .wide { display: none; }
   .fmore .narrow { display: inline; }
   .ehead h3 { font-size: var(--text-sm); }
   .bars li { grid-template-columns: 84px 1fr 28px; }
   .page .stats-table th:nth-child(3), .page .stats-table td:nth-child(3) { display: none; }
-  .ch-legend .lg-axis { display: none; }
-  /* The chart keeps a readable size and scrolls sideways instead of shrinking its labels. */
-  .page .chart { overflow-x: auto; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); scrollbar-width: none; }
-  .page .chart svg { min-width: 560px; }
 }
 
 /* ---------- /review swipe deck ---------- */
@@ -493,25 +504,40 @@ main.page { font-size: var(--text-sm); }
 .lately-meta { flex: none; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
 
 
-.chart { margin: 1.25rem 0 1.75rem; }
-.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+/* Stats charts: a strip of weeks shaded by commits, then small charts of different kinds, two to a row. */
+.strip { margin-top: 12px; }
+.strip ol { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 3px; }
+.strip li { aspect-ratio: 1; max-height: 28px; border-radius: 2px; background: var(--tint); }
+:is(.strip li, .strip-scale i).l1 { background: color-mix(in srgb, var(--add) 25%, var(--tint)); }
+:is(.strip li, .strip-scale i).l2 { background: color-mix(in srgb, var(--add) 50%, var(--tint)); }
+:is(.strip li, .strip-scale i).l3 { background: color-mix(in srgb, var(--add) 75%, var(--tint)); }
+:is(.strip li, .strip-scale i).l4 { background: var(--add); }
+.strip-key { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font: .75rem/1rem var(--mono); color: var(--mu); }
+.strip-scale { display: inline-flex; align-items: center; gap: 3px; }
+.strip-scale i { display: block; width: 9px; height: 9px; border-radius: 2px; }
+.strip-scale i:first-child { margin-left: 4px; } .strip-scale i:last-child { margin-right: 4px; }
+
+.minis { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 28px var(--gap); margin-top: 24px; }
+.mini { margin: 0; }
+.mini figcaption { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
+.mini figcaption b { font-weight: 500; color: var(--fg); }
+.mini svg { display: block; width: 100%; height: auto; overflow: visible; }
 .ch-grid { stroke: var(--line); stroke-width: 1; }
-.ch-axis { fill: var(--mu); font: 10px/1 var(--mono); }
-.ch-bar { fill: color-mix(in srgb, var(--fg) 14%, transparent); transition: fill .12s ease; }
-.ch-bar:hover { fill: color-mix(in srgb, var(--fg) 30%, transparent); }
+.ch-zero { stroke: var(--line-strong); stroke-width: 1; }
+.ch-axis { fill: var(--mu); font: 9px/1 var(--mono); }
+.ch-bar { fill: color-mix(in srgb, var(--fg) 22%, transparent); transition: fill .12s ease; }
+.ch-bar.peak { fill: var(--fg); }
+.ch-bar:hover { fill: color-mix(in srgb, var(--fg) 55%, transparent); }
+.ch-up { fill: var(--add); }
+.ch-down { fill: var(--del); opacity: .85; }
+g:hover > :is(.ch-up, .ch-down) { opacity: .6; }
+.ch-area { fill: color-mix(in srgb, var(--fg) 8%, transparent); }
 .ch-line { fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .ch-pr { stroke: var(--fg); }
-.ch-add { stroke: var(--add); }
-.ch-del { stroke: var(--del); stroke-dasharray: 4 3; }
-.ch-dot.ch-pr { fill: var(--fg); }
-.ch-dot.ch-add { fill: var(--add); }
-.ch-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
-.ch-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.ch-legend i { display: inline-block; width: 12px; height: 2px; border-radius: 1px; }
-.lg-bar { height: 8px !important; background: color-mix(in srgb, var(--fg) 22%, transparent); }
-.lg-pr { background: var(--fg); }
-.lg-add { background: var(--add); }
-.lg-del { border-top: 2px dashed var(--del); height: 0 !important; }
+.ch-net { stroke: var(--add); }
+.ch-dot.ch-pr { fill: var(--fg); stroke: var(--bg); stroke-width: 1.5; }
+.ch-hit { fill: transparent; }
+.ch-hit:hover { fill: var(--tint); }
 
 .bars { list-style: none !important; padding: 0 !important; display: grid; gap: 6px; margin: .75rem 0 1.5rem; }
 .bars li { display: grid; grid-template-columns: 96px 1fr 36px; align-items: center; gap: 10px; font: var(--text-xs)/1.25rem var(--mono); }
