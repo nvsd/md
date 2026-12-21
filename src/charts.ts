@@ -105,17 +105,22 @@ export function multiAxisChartSvg(points: AxisPoint[], ariaLabel: string): strin
 
   // Show at most ~7 evenly spaced X labels so labels never collide
   const labelStride = Math.max(1, Math.ceil(n / 7));
+  // The last label always shows, so drop the evenly spaced one before it when the two would touch.
+  const lastStrided = Math.floor((n - 1) / labelStride) * labelStride;
   const xLabels = points.map((p, i) => {
     if (i !== 0 && i !== n - 1 && i % labelStride !== 0) return "";
+    if (i === lastStrided && i !== n - 1 && n - 1 - i < labelStride * 0.75) return "";
     return `<text x="${xAt(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="ch-axis">${esc(p.label)}</text>`;
   }).join("");
 
   return `<figure class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ariaLabel)}">${grid}${bars}${addLine}${delLine}${prLine}${dots}${xLabels}</svg>` +
     `<figcaption class="ch-legend">` +
-    `<span><i class="lg-bar"></i>Commits (left)</span>` +
-    `<span><i class="lg-pr"></i>PRs merged (left)</span>` +
-    `<span><i class="lg-add"></i>Lines added (right)</span>` +
-    `<span><i class="lg-del"></i>Lines removed (right)</span>` +
+    `<span><i class="lg-bar"></i>Commits</span>` +
+    `<span><i class="lg-pr"></i>Pull requests</span>` +
+    `<span class="lg-axis">left axis</span>` +
+    `<span><i class="lg-add"></i>Lines added</span>` +
+    `<span><i class="lg-del"></i>Lines removed</span>` +
+    `<span class="lg-axis">right axis</span>` +
     `</figcaption></figure>`;
 }
 

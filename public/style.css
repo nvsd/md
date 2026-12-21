@@ -48,8 +48,8 @@ body {
 ::selection { background: var(--mark); }
 ::target-text { background: var(--mark); color: inherit; }
 :where(a) { color: inherit; text-decoration: none; }
-:where(ul, p, h1, h2) { margin: 0; padding: 0; }
-:where(ul) { list-style: none; }
+:where(ul, ol, p, h1, h2, h3) { margin: 0; padding: 0; }
+:where(ul, ol) { list-style: none; }
 :is(a, summary, button, input):focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: var(--r); }
 code, kbd, pre, samp { font-family: var(--mono); font-size: .875em; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -209,8 +209,13 @@ main {
   .intro { grid-template-columns: auto 1fr; column-gap: 14px; align-items: center; margin-bottom: 44px; }
   .avatar { width: 52px; height: 52px; }
   .who { display: contents; }
-  .stats, .building { grid-column: 1 / -1; }
-  .stats { margin-top: 16px; }
+  /* The stats line is wrapped in a link, so the link is what has to span the grid. */
+  :is(.stats-link, .stats, .building) { grid-column: 1 / -1; }
+  .who-head { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .lately-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+  .lately-meta .lm-date { display: none; }
+  .bar { & .links { gap: 16px; } & .links [aria-current] { display: none; } }
+  .stats-link, .intro > .stats { margin-top: 16px; }
   .building { margin-top: 6px; }
   .intro:not(:has(.stats)) .building { margin-top: 16px; }
   .n { font-size: .75rem; }
@@ -297,7 +302,6 @@ main {
 .card { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 1rem 1.25rem; margin: 0 0 1rem; margin-trim: block; }
 .card :is(p, ul) { font-size: .95rem; }
 .chip { display: inline-block; font-size: .75rem; padding: .05rem .5rem; margin: .1rem 0; border-radius: 999px; background: var(--tint); }
-.stack p { font-size: .9rem; }
 .actions { display: flex; gap: .5rem; margin-top: 1rem; }
 form.inline { display: inline; }
 .plainpage button { font: inherit; font-size: var(--text-sm); padding: .35rem 1rem; border-radius: var(--r); border: 1px solid var(--fg); background: var(--fg); color: var(--bg); cursor: pointer; transition: opacity .12s ease, background-color .12s ease, transform .1s ease; }
@@ -314,6 +318,99 @@ form.inline { display: inline; }
 .msg { font-size: .85rem; padding: .4rem .75rem; border-radius: var(--r); background: var(--tint); }
 ul.plain { list-style: none; padding: 0; font-size: .85rem; }
 .plainpage details summary { cursor: pointer; margin-top: 2rem; font-size: .9rem; }
+
+/* ---------- /work and /stats: the homepage's width, small mono headings, and striped rows ---------- */
+
+main.page { font-size: var(--text-sm); }
+.page .lede { margin-bottom: 12px; }
+.page .presence { vertical-align: baseline; margin-left: 4px; }
+.telemetry { margin-bottom: 28px; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
+.page > .stats { margin: -4px 0 8px; }
+
+/* A month, a chart, or a table starts with the same small heading, a count trailing to the right. */
+.mhead {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin: 40px 0 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line);
+  font: 600 var(--text-xs)/1rem var(--mono);
+  & span { font-weight: 400; color: var(--mu); }
+}
+
+/* Filters: a facet name, its most used values, and a disclosure for the rest. */
+.facets { display: grid; row-gap: 2px; }
+.facet-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); column-gap: var(--gap); }
+.fk { font: 600 var(--text-xs)/1.5rem var(--mono); }
+/* Value links here sit closer than the label links under a file. */
+.page .tags { margin: 0; padding: 0; line-height: 1.5rem; }
+.page .tags a { padding-block: 0; text-decoration-color: transparent; }
+.page .tags a:hover { text-decoration-color: currentColor; }
+.fmore .narrow, .fmore.phone { display: none; }
+.fv { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px; }
+.fv > .tags { display: contents; }
+.tags .ct { margin-left: .6ch; opacity: .6; }
+.tags a[aria-current] { color: var(--fg); text-decoration-color: currentColor; }
+/* The rest of a facet opens on its own line under the first few. */
+.fmore[open] { flex-basis: 100%; }
+.fmore > summary {
+  width: fit-content; list-style: none; cursor: pointer;
+  font: var(--text-xs)/1.5rem var(--mono); color: var(--fg); transition: color .12s ease;
+  &::-webkit-details-marker { display: none; }
+  & .arr { color: var(--mu); }
+  &:hover .arr { color: var(--fg); translate: 3px 0; }
+}
+.fmore[open] > summary { display: none; }
+.fmore .tags { margin: 0; padding: 0; }
+
+.filtered {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-top: 20px;
+  font: var(--text-xs)/1.25rem var(--mono); color: var(--mu);
+  & b { color: var(--fg); font-weight: 600; }
+  & a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: .3em; }
+}
+
+/* A session is a striped row like a file: title and date on the first line, then where, what, and which skills. */
+.log > li { margin-inline: calc(-1 * var(--pad)); padding: 12px var(--pad); }
+.log > li:nth-child(even) { background: var(--tint); }
+@container (min-width: 800px) { .log > li { margin-inline: -12px; padding-inline: 12px; border-radius: var(--r); } }
+.ehead { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--gap); align-items: baseline; }
+.ehead h3 { font-size: var(--text-base); line-height: 1.375rem; font-weight: 500; text-wrap: balance; }
+.emeta { margin-top: 2px; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
+.emeta a { transition: color .12s ease; }
+.emeta a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: .3em; }
+.emeta .sep { opacity: .55; }
+.emeta > :not(.sep) { white-space: nowrap; }
+.etext { margin-top: 4px; max-width: 62ch; line-height: 1.55; text-wrap: pretty; }
+.entry .tags { margin-top: 4px; }
+.later > summary { list-style: none; cursor: pointer; &::-webkit-details-marker { display: none; } }
+.later[open] > summary { display: none; }
+.later::details-content { transition: content-visibility .2s allow-discrete; }
+
+/* Stats: the chart, bars, and table sit on the same grid as everything else. */
+.page .chart { margin: 16px 0 0; }
+.page .split { margin: 12px 0 0; }
+.page .split .muted { font-size: var(--text-xs); font-family: var(--mono); }
+.page .bars { margin: 12px 0 0; }
+.page .stats-table { margin: 4px 0 0; }
+.page .stats-table th { font-size: .75rem; }
+.page .stats-table abbr { text-decoration: none; }
+.page .stats-table + .lede { margin-top: 40px; font-size: var(--text-xs); }
+.ch-legend .lg-axis { opacity: .6; margin-right: 12px; }
+
+@container (max-width: 560px) {
+  .facet-row { grid-template-columns: 1fr; }
+  .facet-row + .facet-row { margin-top: 8px; }
+  .fv > .tags .wide { display: none; }
+  .fv:has(.fmore[open]) > .tags .wide { display: inline; }
+  .fmore.phone { display: block; }
+  .fmore .wide { display: none; }
+  .fmore .narrow { display: inline; }
+  .ehead h3 { font-size: var(--text-sm); }
+  .bars li { grid-template-columns: 84px 1fr 28px; }
+  .page .stats-table th:nth-child(3), .page .stats-table td:nth-child(3) { display: none; }
+  .ch-legend .lg-axis { display: none; }
+  /* The chart keeps a readable size and scrolls sideways instead of shrinking its labels. */
+  .page .chart { overflow-x: auto; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); scrollbar-width: none; }
+  .page .chart svg { min-width: 560px; }
+}
 
 /* ---------- /review swipe deck ---------- */
 
@@ -389,16 +486,12 @@ ul.plain { list-style: none; padding: 0; font-size: .85rem; }
 .lately { margin: -32px 0 32px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .lately-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; font: .75rem/1rem var(--mono); color: var(--mu); }
 .lately-head a:hover { color: var(--fg); }
-.lately-list { display: grid; gap: 4px; }
+.lately-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .lately-item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: var(--text-sm); }
 .lately-item a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lately-item a:hover { text-decoration: underline; text-underline-offset: .25em; }
 .lately-meta { flex: none; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
 
-.chip.active { background: var(--fg); color: var(--bg); }
-a.chip { text-decoration: none; transition: background-color .12s ease, color .12s ease; }
-a.chip:hover { background: var(--line-strong); }
-.telemetry { font: var(--text-xs)/1.4 var(--mono); color: var(--mu); margin: .25rem 0 1.25rem; }
 
 .chart { margin: 1.25rem 0 1.75rem; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }

@@ -332,7 +332,7 @@ function latelyHtml(cards: Card[]): string {
   if (!recent.length) return "";
   const rows = recent.map((c) => {
     const tag = c.project || c.domain || c.kind;
-    return `<li class="lately-item"><a href="/work">${esc(c.title)}</a><span class="lately-meta">${esc(tag)} · ${esc(c.date)}</span></li>`;
+    return `<li class="lately-item"><a href="/work">${esc(c.title)}</a><span class="lately-meta">${esc(tag)}<span class="lm-date"> · ${esc(c.date)}</span></span></li>`;
   }).join("");
   return `<section class="lately" aria-label="Shipped lately"><div class="lately-head"><span>Shipped lately</span><a href="/work">all ${cards.length} →</a></div><ul class="lately-list">${rows}</ul></section>`;
 }
@@ -638,7 +638,7 @@ export default {
       if (url.searchParams.has("json") || (req.headers.get("accept")?.includes("application/json") ?? false)) {
         return Response.json({ ok: false, msg: err instanceof Error ? err.message : "Server error" }, { status: 500 });
       }
-      return htmlReply(req, layout("Error", `<p>Something went wrong. Check the Worker logs.</p>`, true), { status: 500 });
+      return htmlReply(req, layout("Error", `<p>Something went wrong. Check the Worker logs.</p>`, { noindex: true }), { status: 500 });
     }
   },
 } satisfies ExportedHandler<Env>;
@@ -1149,7 +1149,7 @@ async function reviewPage(env: ReviewEnv, msg: string | null): Promise<string> {
 ${msg ? `<p class="msg">${esc(msg)}</p>` : ""}
 <h2>Pending (<span data-pending-count>${cards.length}</span>)</h2>
 ${pendingHtml}
-${decidedHtml ? `<details><summary>Decided (${live.length + rejected.length})</summary><ul class="plain">${decidedHtml}</ul></details>` : ""}`, true);
+${decidedHtml ? `<details><summary>Decided (${live.length + rejected.length})</summary><ul class="plain">${decidedHtml}</ul></details>` : ""}`, { noindex: true });
 }
 
 function workTelemetryLine(cards: Card[]): string {
@@ -1205,7 +1205,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
   }
 
   if (!all.length) {
-    return htmlReply(req, layout("Work", `<p class="muted">Nothing here yet.</p>`), { cache: "public, max-age=30, stale-while-revalidate=60", vary: "Accept, User-Agent" });
+    return htmlReply(req, layout("Work", `<h1 class="ftitle">work/</h1><p class="lede">Nothing here yet.</p>`, { heading: false }), { cache: "public, max-age=30, stale-while-revalidate=60", vary: "Accept, User-Agent" });
   }
 
   const count = (key: "libraries" | "tools" | "skills" | "languages") => {
@@ -1213,21 +1213,31 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     for (const c of all) for (const x of c[key] ?? []) m.set(x, (m.get(x) ?? 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
-  const stack = (["skills", "languages", "libraries", "tools"] as const)
+  // Each facet shows its most used values, eight on a wide screen and four on a phone,
+  // and the rest behind a native disclosure.
+  const TOP = 8, PHONE_TOP = 4;
+  const valueLink = ([n, c]: [string, number], i = 0) => {
+    const active = tLow === n.toLowerCase();
+    const href = active ? "/work" : `/work?tech=${encodeURIComponent(n)}`;
+    const cls = i >= PHONE_TOP ? ` class="wide"` : "";
+    return `<a href="${href}"${cls}${active ? ` aria-current="true"` : ""}>${esc(n)}${c > 1 ? `<span class="ct">${c}</span>` : ""}</a>`;
+  };
+  const facets = (["skills", "languages", "libraries", "tools"] as const)
     .map((k) => {
       const items = count(k);
-      return items.length
-        ? `<p><strong>${k}</strong> ${items.map(([n, c]) => {
-            const active = tLow === n.toLowerCase();
-            const href = active ? "/work" : `/work?tech=${encodeURIComponent(n)}`;
-            return `<a class="chip${active ? " active" : ""}" href="${href}">${esc(n)}${c > 1 ? ` ×${c}` : ""}</a>`;
-          }).join(" ")}</p>`
+      if (!items.length) return "";
+      const top = items.slice(0, TOP), rest = items.slice(TOP);
+      // Keep an active filter visible even when it sits past the first few.
+      const opened = items.slice(PHONE_TOP).some(([n]) => n.toLowerCase() === tLow) ? " open" : "";
+      const more = items.length > PHONE_TOP
+        ? `<details class="fmore${rest.length ? "" : " phone"}"${opened}><summary>${rest.length ? `<span class="wide">${rest.length}</span>` : ""}<span class="narrow">${items.length - PHONE_TOP}</span> more<span class="visually-hidden"> ${k}</span><span class="arr" aria-hidden="true">→</span></summary>${rest.length ? `<p class="tags">${rest.map((x) => valueLink(x)).join("")}</p>` : ""}</details>`
         : "";
+      return `<div class="facet-row"><h2 class="fk">${k}</h2><div class="fv"><p class="tags">${top.map(valueLink).join("")}</p>${more}</div></div>`;
     })
     .join("");
 
   const filterNote = tech || kind || project
-    ? `<p class="muted">Filtered by <strong>${esc(tech || kind || project)}</strong> (${cards.length} of ${all.length}). <a href="/work">Clear filter</a></p>`
+    ? `<p class="filtered">Showing ${cards.length} of ${all.length} with <b>${esc(tech || kind || project)}</b><a href="/work">Clear</a></p>`
     : "";
 
   const byMonth = new Map<string, Card[]>();
@@ -1235,16 +1245,51 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     const m = c.date.slice(0, 7);
     byMonth.set(m, [...(byMonth.get(m) ?? []), c]);
   }
+  // Ten newest entries per month, then the rest behind "show more", like the folders on the homepage.
+  // An even count keeps the stripes in step across the two lists.
+  const SHOWN = 10;
   const timeline = cards.length
-    ? [...byMonth].map(([m, cs]) => `<h2>${monthName(m)}</h2>\n${cs.map((c) => `<article class="card">${cardBody(c, false)}</article>`).join("\n")}`).join("\n")
-    : `<p class="muted">No sessions matched that filter.</p>`;
+    ? [...byMonth].map(([m, cs]) => {
+        const first = cs.slice(0, SHOWN), rest = cs.slice(SHOWN);
+        const later = rest.length
+          ? `<details class="later"><summary class="more">show ${rest.length} more<span class="arr" aria-hidden="true">→</span></summary><ol class="log">${rest.map(workEntry).join("")}</ol></details>`
+          : "";
+        return `<section class="month"><h2 class="mhead">${monthName(m)}<span>${cs.length}</span></h2><ol class="log">${first.map(workEntry).join("")}</ol>${later}</section>`;
+      }).join("")
+    : `<p class="lede">No sessions matched that filter. <a href="/work">Show everything</a></p>`;
 
-  const page = layout("Work", `<p class="muted">Live log of what ${esc(SITE.name)} has been building, published automatically after privacy checks.</p>
+  const page = layout("Work", `<h1 class="ftitle">work/</h1>
+<p class="lede">Live log of what ${esc(SITE.name)} has been building, published automatically after privacy checks.</p>
 ${workTelemetryLine(cards)}
+<section class="facets" aria-label="Filter by">${facets}</section>
 ${filterNote}
-<section class="stack">${stack}</section>
-${timeline}`);
+${timeline}`, { heading: false });
   return htmlReply(req, page, { cache: "public, max-age=30, stale-while-revalidate=120", vary: "Accept, User-Agent" });
+}
+
+// One session on /work: its title and date, where it happened, what came of it, and the skills it used.
+function workEntry(c: Card): string {
+  const link = (param: string, value?: string) =>
+    value ? `<a href="/work?${param}=${encodeURIComponent(value)}">${esc(value)}</a>` : "";
+  const s = c.source;
+  const secs = s?.active_seconds ?? s?.duration_seconds;
+  const meta = [
+    link("project", c.project),
+    link("kind", c.kind),
+    s?.app ? `<span>${esc(s.app)}</span>` : "",
+    secs !== undefined ? `<span>${esc(formatDuration(secs))}</span>` : "",
+  ].filter(Boolean).join(` <span class="sep" aria-hidden="true">·</span> `);
+  const text = c.takeaway || c.result || c.summary || "";
+  const short = shortDate(c.date);
+  const skills = c.skills?.length
+    ? `<p class="tags">${c.skills.map((x) => `<a href="/work?tech=${encodeURIComponent(x)}">${esc(x)}</a>`).join("")}</p>`
+    : "";
+  return `<li class="entry"><div class="ehead"><h3>${esc(c.title)}</h3><time class="n" datetime="${esc(c.date)}"${short ? ` data-s="${esc(short)}"` : ""}>${esc(c.date)}</time></div>${meta ? `<p class="emeta">${meta}</p>` : ""}${text ? `<p class="etext">${esc(text)}</p>` : ""}${skills}</li>`;
+}
+
+function shortDate(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -1253,7 +1298,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
     loadVisits(ctx).then((v) => v ?? {}),
     loadAgentVisits(ctx),
   ]);
-  if (!dash) return htmlReply(req, layout("Stats", `<p class="muted">Stats haven't been counted yet.</p>`), { status: 404 });
+  if (!dash) return htmlReply(req, layout("Stats", `<h1 class="ftitle">stats/</h1><p class="lede">Stats haven't been counted yet.</p>`, { heading: false }), { status: 404 });
 
   const { summary, weekly, presence } = dash;
   const humanTotal = Object.values(humanCounts).reduce((a, b) => a + b, 0);
@@ -1297,19 +1342,20 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
   ).join("");
 
   const pBadge = presenceHtml(presence);
-  const body = `${pBadge ? `<p class="presence">${pBadge}</p>` : ""}
-<ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li><li><b>${fmt(summary.totals.projects)}</b> projects</li><li><b>${fmt(summary.totals.activeWeeks)}</b> active weeks</li></ul>
-<h2>${weekly.length >= 3 ? "Recent activity" : "Activity by year"}</h2>
+  const body = `<h1 class="ftitle">stats/</h1>
+<p class="lede">Everything shipped across ${fmt(summary.totals.projects)} projects in ${fmt(summary.totals.activeWeeks)} active weeks.${pBadge ? ` <span class="presence">${pBadge}</span>` : ""}</p>
+<ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li></ul>
+<h2 class="mhead">${weekly.length >= 3 ? "Recent activity" : "Activity by year"}</h2>
 ${chartSvg}
-<h2>Human visits vs. agent reads</h2>
+<h2 class="mhead">Human visits vs. agent reads</h2>
 ${audienceSplitHtml(humanTotal, agentTotal)}
-<h2>Languages</h2>
+<h2 class="mhead">Languages<span>projects</span></h2>
 ${languageBarsHtml(summary.languages)}
-<h2>By year</h2>
-<table class="stats-table"><thead><tr><th>Year</th><th>Commits</th><th>PRs merged</th><th>Added</th><th>Removed</th></tr></thead><tbody>${rows}</tbody></table>
-<p class="muted">How this is counted: updated live from GitHub webhooks and periodic sync into a single SQLite ledger. Lockfiles, generated files, and forks are stripped out, pre-squash commits on merged pull requests are preserved, and repository names are hashed before storage.</p>`;
+<h2 class="mhead">By year</h2>
+<table class="stats-table"><thead><tr><th>Year</th><th>Commits</th><th><abbr title="Pull requests">PRs</abbr> merged</th><th>Added</th><th>Removed</th></tr></thead><tbody>${rows}</tbody></table>
+<p class="lede">How this is counted: updated live from GitHub webhooks and periodic sync into a single SQLite ledger. Lockfiles, generated files, and forks are stripped out, pre-squash commits on merged pull requests are preserved, and repository names are hashed before storage.</p>`;
 
-  return htmlReply(req, layout("Stats", body), {
+  return htmlReply(req, layout("Stats", body, { heading: false }), {
     cache: "public, max-age=30, stale-while-revalidate=120",
     vary: "Accept, User-Agent",
   });
@@ -1443,6 +1489,7 @@ function formatDuration(sec: number): string {
 }
 
 function formatTokens(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1).replace(/\.0$/, "")}B`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
   return String(n);
@@ -1507,14 +1554,16 @@ function workerPage(
   return renderPage({ ...opts, site: SITE, title: `${title} · ${SITE.name}`, body, script: SCRIPT, style: STYLE });
 }
 
-function layout(title: string, body: string, noindex = false): string {
+// /work and /stats share the homepage's width and its small mono headings. /review keeps the narrow column.
+function layout(title: string, body: string, opts: { noindex?: boolean; heading?: boolean } = {}): string {
   const slug = title.toLowerCase();
-  return workerPage(title, `<h1>${esc(title)}</h1>\n${body}`, {
-    noindex,
+  const wide = opts.heading === false;
+  return workerPage(title, wide ? body : `<h1>${esc(title)}</h1>\n${body}`, {
+    noindex: opts.noindex,
     description: `What ${SITE.name} has been building.`,
     canonical: `${SITE.origin}/${slug === "error" ? "" : slug}`,
     crumbs: `${crumbUp("/", SITE.host)}${crumbHere(slug, true)}`,
-    mainClass: "plainpage",
+    mainClass: wide ? "page" : "plainpage",
   });
 }
 
