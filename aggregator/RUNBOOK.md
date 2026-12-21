@@ -65,9 +65,11 @@ session id filled in:
 >   directory, account/vault/customer/tenant names, IDs, commit SHAs,
 >   PR numbers, prices or revenue, health, money, relationships, or
 >   anything about job hunting.
-> - Products and projects may be named only via `WORKLOG/config.json` `projects` (map the
->   repository to its public name). An unmapped private repository becomes
->   `"project": "Private project"`.
+> - Name the project. Map the repository to its public name with
+>   `WORKLOG/config.json` `projects`. For a repository that is not mapped, use
+>   its product name if the session makes it clear, otherwise leave `project`
+>   out. Never write "Private project". Naming a project is fine; never quote
+>   its source code, file contents, or internal identifiers.
 > - Return `skip` for sessions that are personal, trivial (no real work),
 >   or mostly secret/credential handling with nothing else to show.
 > - Cards cover any kind of AI conversation (engineering, product, design,
