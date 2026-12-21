@@ -67,7 +67,9 @@ code, kbd, pre, samp { font-family: var(--mono); font-size: .875em; }
   & a { display: inline-block; padding-block: 12px; transition: color .12s ease; }
   & a:hover, & .here { color: var(--fg); }
   & .sep { margin-inline: .5ch; opacity: .55; }
-  & .links { display: flex; gap: 20px; flex: none; }
+  & .links { display: flex; align-items: center; gap: 20px; flex: none; }
+  & .logo { display: inline-flex; align-items: center; padding: 12px 2px; }
+  & .logo svg { width: 15px; height: 15px; fill: currentColor; }
 }
 
 main {

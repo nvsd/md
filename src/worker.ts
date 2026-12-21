@@ -7,7 +7,7 @@
 //   /review         pending session cards from the private worklog repo, with
 //                   Approve and Reject (swipe deck). Behind Cloudflare Access;
 //                   the Worker also verifies the Access token.
-//   /work           public page of approved cards
+//   /build-log      public page of approved cards (/work redirects here)
 //   *.md            rendered as HTML for browsers; raw for everyone else (or ?raw)
 //   /visit          counts a visit to a note (sent by the page once it's seen)
 //   pages           the homepage, folder and label pages come from public/ with
@@ -332,9 +332,9 @@ function latelyHtml(cards: Card[]): string {
   if (!recent.length) return "";
   const rows = recent.map((c) => {
     const tag = c.project || c.domain || c.kind;
-    return `<li class="lately-item"><a href="/work">${esc(c.title)}</a><span class="lately-meta">${esc(tag)}<span class="lm-date"> · ${esc(c.date)}</span></span></li>`;
+    return `<li class="lately-item"><a href="/build-log">${esc(c.title)}</a><span class="lately-meta">${esc(tag)}<span class="lm-date"> · ${esc(c.date)}</span></span></li>`;
   }).join("");
-  return `<section class="lately" aria-label="Shipped lately"><div class="lately-head"><span>Shipped lately</span><a href="/work">all ${cards.length} →</a></div><ul class="lately-list">${rows}</ul></section>`;
+  return `<section class="lately" aria-label="Shipped lately"><div class="lately-head"><span>Shipped lately</span><a href="/build-log">all ${cards.length} →</a></div><ul class="lately-list">${rows}</ul></section>`;
 }
 
 // Static pages carry empty <span data-visits="path"> cells, plus live slots on /.
@@ -604,8 +604,12 @@ export default {
       if (path === "/api/stats/ingest") return statsIngest(req, env, ctx, url);
       if (path === "/api/stats/webhook") return statsWebhook(req, env, ctx);
       if (path.startsWith("/api/admin/")) return adminApi(path, req, env, ctx, url);
-      if (isRead && path === "/stats") return statsResponse(req, url, env, ctx);
-      if (isRead && path === "/work") return workResponse(req, url, env, ctx);
+      // The pages were renamed; old links keep working, query and all.
+      if (path === "/work" || path === "/stats") {
+        return Response.redirect(`${url.origin}${path === "/work" ? "/build-log" : "/metadata"}${url.search}`, 301);
+      }
+      if (isRead && path === "/metadata") return statsResponse(req, url, env, ctx);
+      if (isRead && path === "/build-log") return workResponse(req, url, env, ctx);
       if (isRead && path === "/agents/bundle.md") return agentsBundleResponse(req, url, env, ctx);
       if ((path === "/review" || path.startsWith("/review/")) && hasReview(env)) {
         if (!(await accessVerified(req, env))) return new Response("Forbidden", { status: 403 });
@@ -1145,7 +1149,7 @@ async function reviewPage(env: ReviewEnv, msg: string | null): Promise<string> {
     .join("");
 
   return layout("Review", `
-<p class="muted"><a href="/work">Public page</a> · <a href="/cdn-cgi/access/logout">Sign out</a></p>
+<p class="muted"><a href="/build-log">Public page</a> · <a href="/cdn-cgi/access/logout">Sign out</a></p>
 ${msg ? `<p class="msg">${esc(msg)}</p>` : ""}
 <h2>Pending (<span data-pending-count>${cards.length}</span>)</h2>
 ${pendingHtml}
@@ -1192,7 +1196,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
   });
 
   if (wantsMarkdown(req) || isTerminalClient(req)) {
-    const lines = [`# Work`, ""];
+    const lines = [`# Build log`, ""];
     if (tech || kind || project || model) lines.push(`Filter: ${[tech && `tech=${tech}`, kind && `kind=${kind}`, project && `project=${project}`, model && `model=${model}`].filter(Boolean).join(", ")}`, "");
     lines.push(`${cards.length} of ${all.length} sessions`, "");
     for (const c of cards.slice(0, 50)) {
@@ -1207,7 +1211,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
   }
 
   if (!all.length) {
-    return htmlReply(req, layout("Work", `<h1 class="ftitle">work/</h1><p class="lede">Nothing here yet.</p>`, { heading: false }), { cache: "public, max-age=30, stale-while-revalidate=60", vary: "Accept, User-Agent" });
+    return htmlReply(req, layout("build-log", `<h1 class="ftitle">build-log/</h1><p class="lede">Nothing here yet.</p>`, { heading: false }), { cache: "public, max-age=30, stale-while-revalidate=60", vary: "Accept, User-Agent" });
   }
 
   const tally = (pick: (c: Card) => string[] | undefined) => {
@@ -1231,7 +1235,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
       const max = items[0][1];
       const row = ([n, c]: [string, number], i: number) => {
         const on = active === n.toLowerCase();
-        const href = on ? "/work" : `/work?${param}=${encodeURIComponent(n)}`;
+        const href = on ? "/build-log" : `/build-log?${param}=${encodeURIComponent(n)}`;
         const pct = Math.max(2, Math.round((c / max) * 100));
         return `<li${i >= PHONE_TOP && i < TOP ? ` class="wide"` : ""}><a href="${href}" style="--p:${pct}%"${on ? ` aria-current="true"` : ""} title="${esc(n)}: ${c} ${c === 1 ? "session" : "sessions"}"><span class="bl">${esc(n)}</span><span class="bc">${c}</span></a></li>`;
       };
@@ -1246,7 +1250,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     .join("");
 
   const filterNote = tech || kind || project || model
-    ? `<p class="filtered">Showing ${cards.length} of ${all.length} with <b>${esc(tech || kind || project || model)}</b><a href="/work">Clear</a></p>`
+    ? `<p class="filtered">Showing ${cards.length} of ${all.length} with <b>${esc(tech || kind || project || model)}</b><a href="/build-log">Clear</a></p>`
     : "";
 
   const byMonth = new Map<string, Card[]>();
@@ -1265,9 +1269,9 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
           : "";
         return `<section class="month"><h2 class="mhead">${monthName(m)}<span>${cs.length}</span></h2><ol class="log">${first.map(workEntry).join("")}</ol>${later}</section>`;
       }).join("")
-    : `<p class="lede">No sessions matched that filter. <a href="/work">Show everything</a></p>`;
+    : `<p class="lede">No sessions matched that filter. <a href="/build-log">Show everything</a></p>`;
 
-  const page = layout("Work", `<h1 class="ftitle">work/</h1>
+  const page = layout("build-log", `<h1 class="ftitle">build-log/</h1>
 <h2 class="mhead first">Across all sessions</h2>
 ${workTelemetryLine(cards)}
 <section class="facets" aria-label="Filter by">${facets}</section>
@@ -1276,10 +1280,10 @@ ${timeline}`, { heading: false });
   return htmlReply(req, page, { cache: "public, max-age=30, stale-while-revalidate=120", vary: "Accept, User-Agent" });
 }
 
-// One session on /work: its title and date, where it happened, what came of it, and the skills it used.
+// One session on /build-log: its title and date, where it happened, what came of it, and the skills it used.
 function workEntry(c: Card): string {
   const link = (param: string, value?: string) =>
-    value ? `<a href="/work?${param}=${encodeURIComponent(value)}">${esc(value)}</a>` : "";
+    value ? `<a href="/build-log?${param}=${encodeURIComponent(value)}">${esc(value)}</a>` : "";
   const s = c.source;
   const secs = s?.active_seconds ?? s?.duration_seconds;
   const meta = [
@@ -1291,7 +1295,7 @@ function workEntry(c: Card): string {
   const text = c.takeaway || c.result || c.summary || "";
   const short = shortDate(c.date);
   const skills = c.skills?.length
-    ? `<p class="tags">${c.skills.map((x) => `<a href="/work?tech=${encodeURIComponent(x)}">${esc(x)}</a>`).join("")}</p>`
+    ? `<p class="tags">${c.skills.map((x) => `<a href="/build-log?tech=${encodeURIComponent(x)}">${esc(x)}</a>`).join("")}</p>`
     : "";
   return `<li class="entry"><div class="ehead"><h3>${esc(c.title)}</h3><time class="n" datetime="${esc(c.date)}"${short ? ` data-s="${esc(short)}"` : ""}>${esc(c.date)}</time></div>${meta ? `<p class="emeta">${meta}</p>` : ""}${text ? `<p class="etext">${esc(text)}</p>` : ""}${skills}</li>`;
 }
@@ -1307,7 +1311,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
     loadVisits(ctx).then((v) => v ?? {}),
     loadAgentVisits(ctx),
   ]);
-  if (!dash) return htmlReply(req, layout("Stats", `<h1 class="ftitle">stats/</h1><p class="lede">Stats haven't been counted yet.</p>`, { heading: false }), { status: 404 });
+  if (!dash) return htmlReply(req, layout("metadata", `<h1 class="ftitle">metadata/</h1><p class="lede">Stats haven't been counted yet.</p>`, { heading: false }), { status: 404 });
 
   const { summary, weekly, presence } = dash;
   const humanTotal = Object.values(humanCounts).reduce((a, b) => a + b, 0);
@@ -1348,7 +1352,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
   ).join("");
 
   const pBadge = presenceHtml(presence);
-  const body = `<h1 class="ftitle">stats/</h1>
+  const body = `<h1 class="ftitle">metadata/</h1>
 ${pBadge ? `<p class="presence">${pBadge}</p>` : ""}
 <ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li><li><b>${fmt(summary.totals.projects)}</b> projects</li><li><b>${fmt(summary.totals.activeWeeks)}</b> active weeks</li></ul>
 <h2 class="mhead">${weekly.length >= 3 ? `Recent activity<span>last ${weekly.length} weeks</span>` : "Activity by year"}</h2>
@@ -1360,7 +1364,7 @@ ${languageBarsHtml(summary.languages)}
 <h2 class="mhead">By year</h2>
 <table class="stats-table"><thead><tr><th>Year</th><th>Commits</th><th><abbr title="Pull requests">PRs</abbr> merged</th><th>Added</th><th>Removed</th></tr></thead><tbody>${rows}</tbody></table>`;
 
-  return htmlReply(req, layout("Stats", body, { heading: false }), {
+  return htmlReply(req, layout("metadata", body, { heading: false }), {
     cache: "public, max-age=30, stale-while-revalidate=120",
     vary: "Accept, User-Agent",
   });
@@ -1559,7 +1563,7 @@ function workerPage(
   return renderPage({ ...opts, site: SITE, title: `${title} · ${SITE.name}`, body, script: SCRIPT, style: STYLE });
 }
 
-// /work and /stats share the homepage's width and its small mono headings. /review keeps the narrow column.
+// /build-log and /metadata share the homepage's width and its small mono headings. /review keeps the narrow column.
 function layout(title: string, body: string, opts: { noindex?: boolean; heading?: boolean } = {}): string {
   const slug = title.toLowerCase();
   const wide = opts.heading === false;

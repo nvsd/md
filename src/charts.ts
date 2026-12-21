@@ -221,7 +221,7 @@ export function renderStatsTerminal(
   const red = (s: string) => (color ? `\x1b[31m${s}\x1b[0m` : s);
 
   const lines: string[] = [
-    `${bold(host + "/stats")}  ${presence.online ? green("● online now") : dim(`○ last shipped ${relativeTime(presence.lastShippedAt) || "recently"}`)}`,
+    `${bold(host + "/metadata")}  ${presence.online ? green("● online now") : dim(`○ last shipped ${relativeTime(presence.lastShippedAt) || "recently"}`)}`,
     "",
     `${bold(summary.totals.commits.toLocaleString("en-US"))} commits · ${bold(summary.pullRequests.totals.merged.toLocaleString("en-US"))} PRs merged · ${green("+" + summary.totals.additions.toLocaleString("en-US"))} ${red("−" + summary.totals.deletions.toLocaleString("en-US"))} · ${summary.totals.projects} projects`,
     `${bold(humanVisits.toLocaleString("en-US"))} human visits · ${bold(agentReads.toLocaleString("en-US"))} agent reads`,
