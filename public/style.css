@@ -322,8 +322,8 @@ ul.plain { list-style: none; padding: 0; font-size: .85rem; }
 /* ---------- /work and /stats: the homepage's width, small mono headings, and striped rows ---------- */
 
 main.page { font-size: var(--text-sm); }
-.page .lede { margin-bottom: 12px; }
-.page .presence { vertical-align: baseline; margin-left: 4px; }
+.page > .presence { display: flex; margin-bottom: 4px; }
+.mhead.first { margin-top: 20px; }
 .telemetry { margin-bottom: 28px; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
 .page > .stats { margin: -4px 0 8px; }
 
@@ -403,7 +403,6 @@ main.page { font-size: var(--text-sm); }
 .page .stats-table { margin: 4px 0 0; }
 .page .stats-table th { font-size: .75rem; }
 .page .stats-table abbr { text-decoration: none; }
-.page .stats-table + .lede { margin-top: 40px; font-size: var(--text-xs); }
 
 @container (max-width: 560px) {
   /* On a phone the charts sit in one row you swipe through, so the sessions stay near the top. */

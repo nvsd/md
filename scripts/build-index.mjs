@@ -681,7 +681,8 @@ for (const [label, items] of sortedLabels) {
 		writeFileSync(join(labelsDir, facet, value, "index.html"), listPage({
 			title: `labels/${label}/`, about, canonical: `${SITE.origin}/labels/${label}/`,
 			crumbs: `${ROOT_CRUMB}${crumbUp("/labels/", "labels")}${crumbUp(`/labels/${facet}/`, facet)}${crumbHere(value, true)}`,
-			heading: `${esc(label)}/`, lede: esc(about), body: fileTable(items.sort(newestFirst)),
+			// On the page, only what the label means; the "Every note ..." wording stays in the meta description.
+			heading: `${esc(label)}/`, lede: m ? esc(`${m[0].toUpperCase()}${m.slice(1)}.`) : "", body: fileTable(items.sort(newestFirst)),
 		}));
 	} else {
 		flatTags.push(label);
@@ -690,18 +691,17 @@ for (const [label, items] of sortedLabels) {
 		writeFileSync(join(labelsDir, label, "index.html"), listPage({
 			title: `labels/${label}/`, about, canonical: `${SITE.origin}/labels/${label}/`,
 			crumbs: `${ROOT_CRUMB}${crumbUp("/labels/", "labels")}${crumbHere(label, true)}`,
-			heading: `${esc(label)}/`, lede: esc(about), body: fileTable(items.sort(newestFirst)),
+			heading: `${esc(label)}/`, body: fileTable(items.sort(newestFirst)),
 		}));
 	}
 }
 const tagList = (facet, values) => `<p class="tags">${values.map((v) => `<a href="/labels/${esc(facet)}/${esc(v)}/">${esc(v)}</a>`).join("")}</p>`;
 const flatTagList = (values) => `<p class="tags">${values.map((v) => `<a href="/labels/${esc(v)}/">${esc(v)}</a>`).join("")}</p>`;
-const TAXONOMY_NOTE = hasTaxonomy ? ` The full set is in the <a href="/agents/taxonomy.md">taxonomy</a>.` : "";
 for (const [facet, values] of facets) {
 	writeFileSync(join(labelsDir, facet, "index.html"), listPage({
 		title: `labels/${facet}/`, about: `Every ${facet} label in use on ${SITE.host}.`, canonical: `${SITE.origin}/labels/${facet}/`,
 		crumbs: `${ROOT_CRUMB}${crumbUp("/labels/", "labels")}${crumbHere(facet, true)}`,
-		heading: `labels/${esc(facet)}/`, lede: `Every ${esc(facet)} label in use.${TAXONOMY_NOTE}`, body: tagList(facet, values),
+		heading: `labels/${esc(facet)}/`, body: tagList(facet, values),
 	}));
 }
 if (facets.size || flatTags.length) {
@@ -709,12 +709,11 @@ if (facets.size || flatTags.length) {
 		...[...facets].map(([facet, values]) => `<h3 class="facet"><a href="/labels/${esc(facet)}/">${esc(facet)}/</a></h3>\n    ${tagList(facet, values)}`),
 		...(flatTags.length ? [facets.size ? `<h3 class="facet">tags</h3>\n    ${flatTagList(flatTags)}` : flatTagList(flatTags)] : []),
 	];
-	const ledeText = facets.size ? `Every label in use, grouped by kind.${TAXONOMY_NOTE}` : `Every label in use.${TAXONOMY_NOTE}`;
 	const aboutText = facets.size ? `Every label in use on ${SITE.host}, grouped by kind.` : `Every label in use on ${SITE.host}.`;
 	writeFileSync(join(labelsDir, "index.html"), listPage({
 		title: "labels/", about: aboutText, canonical: `${SITE.origin}/labels/`,
 		crumbs: `${ROOT_CRUMB}${crumbHere("labels", true)}`,
-		heading: "labels/", lede: ledeText,
+		heading: "labels/",
 		body: sections.join("\n    "),
 	}));
 }
