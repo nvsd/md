@@ -51,77 +51,125 @@ export function yearlyToPoints(summary: StatsSummary): AxisPoint[] {
   });
 }
 
-// Minimal dual-axis SVG:
-//   Left Y-axis  = Commits (bars) & PRs merged (solid fg line)
-//   Right Y-axis = Lines added (green line) & Lines removed (red dashed line)
-export function multiAxisChartSvg(points: AxisPoint[], ariaLabel: string): string {
-  if (!points.length) return "";
-  const W = 680, H = 228;
-  const padL = 44, padR = 50, padT = 16, padB = 28;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
-  const n = points.length;
+// Small charts, one measure each, each drawn the way that measure reads best. They share a 340-wide
+// viewBox so text stays the same size whether two sit side by side or one fills a phone.
+const CW = 340, CH = 132, PL = 34, PR = 8, PT = 10, PB = 20;
+const plotW = CW - PL - PR, plotH = CH - PT - PB;
 
-  const maxLeft = Math.max(1, ...points.map((p) => Math.max(p.commits, p.prs)));
-  const maxRight = Math.max(1, ...points.map((p) => Math.max(p.additions, p.deletions)));
-
+type Frame = { n: number; xAt: (i: number) => number; step: number };
+function frame(n: number): Frame {
   const step = plotW / Math.max(1, n);
-  const barW = Math.max(4, Math.min(28, step * 0.56));
-  const xAt = (i: number) => padL + step * i + step / 2;
-  const yL = (v: number) => padT + plotH - (v / maxLeft) * plotH;
-  const yR = (v: number) => padT + plotH - (v / maxRight) * plotH;
+  return { n, step, xAt: (i) => PL + step * i + step / 2 };
+}
 
-  // 4 horizontal gridlines (0%, 33%, 66%, 100%)
-  const ticks = [0, 0.333, 0.667, 1];
-  const grid = ticks.map((t) => {
-    const y = (padT + plotH * (1 - t)).toFixed(1);
-    const lVal = fmtNum(maxLeft * t);
-    const rVal = fmtNum(maxRight * t);
-    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="ch-grid"/>` +
-      `<text x="${padL - 6}" y="${Number(y) + 3}" text-anchor="end" class="ch-axis">${esc(lVal)}</text>` +
-      `<text x="${W - padR + 6}" y="${Number(y) + 3}" text-anchor="start" class="ch-axis">${esc(rVal)}</text>`;
+// A few date labels, evenly spaced, always including the last, never touching.
+function xLabels(points: AxisPoint[], f: Frame, y = CH - 5): string {
+  const n = points.length;
+  const stride = Math.max(1, Math.ceil(n / 4));
+  const last = Math.floor((n - 1) / stride) * stride;
+  return points.map((p, i) => {
+    if (i !== n - 1 && i % stride !== 0) return "";
+    if (i === last && i !== n - 1 && n - 1 - i < stride * 0.75) return "";
+    const anchor = i === 0 ? "start" : i === n - 1 ? "end" : "middle";
+    const x = i === 0 ? PL : i === n - 1 ? CW - PR : f.xAt(i);
+    return `<text x="${x.toFixed(1)}" y="${y}" text-anchor="${anchor}" class="ch-axis">${esc(p.label)}</text>`;
   }).join("");
+}
 
-  // Commit bars (left axis)
+function yGrid(max: number, yAt: (v: number) => number, fmt = fmtNum): string {
+  return [0, 0.5, 1].map((t) => {
+    const y = yAt(max * t).toFixed(1);
+    return `<line x1="${PL}" y1="${y}" x2="${CW - PR}" y2="${y}" class="ch-grid"/><text x="${PL - 6}" y="${Number(y) + 3}" text-anchor="end" class="ch-axis">${esc(fmt(max * t))}</text>`;
+  }).join("");
+}
+
+function figure(title: string, note: string, svg: string, aria: string, wide = false): string {
+  return `<figure class="mini${wide ? " wide" : ""}"><figcaption><span>${esc(title)}</span><span>${note}</span></figcaption><svg viewBox="0 0 ${CW} ${CH}" role="img" aria-label="${esc(aria)}">${svg}</svg></figure>`;
+}
+
+const total = (points: AxisPoint[], k: "commits" | "prs" | "additions" | "deletions") => points.reduce((s, p) => s + p[k], 0);
+
+// Commits: plain columns, the busiest period stands out on its own.
+function commitColumns(points: AxisPoint[]): string {
+  const f = frame(points.length);
+  const max = Math.max(1, ...points.map((p) => p.commits));
+  const yAt = (v: number) => PT + plotH - (v / max) * plotH;
+  const w = Math.max(3, Math.min(18, f.step * 0.62));
+  const peak = points.reduce((m, p, i) => (p.commits > points[m].commits ? i : m), 0);
   const bars = points.map((p, i) => {
-    const x = (xAt(i) - barW / 2).toFixed(1);
-    const y = yL(p.commits);
-    const h = Math.max(p.commits > 0 ? 1.5 : 0, padT + plotH - y);
-    return `<rect x="${x}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2" class="ch-bar"><title>${esc(p.title)}</title></rect>`;
+    const y = yAt(p.commits), h = Math.max(p.commits > 0 ? 1.5 : 0, PT + plotH - y);
+    return `<rect x="${(f.xAt(i) - w / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" class="ch-bar${i === peak ? " peak" : ""}"><title>${esc(p.title)}</title></rect>`;
   }).join("");
+  return figure("Commits", `<b>${esc(fmtNum(total(points, "commits")))}</b>`, yGrid(max, yAt) + bars + xLabels(points, f), "Commits per period");
+}
 
-  const poly = (vals: number[], yFn: (v: number) => number) =>
-    vals.map((v, i) => `${xAt(i).toFixed(1)},${yFn(v).toFixed(1)}`).join(" ");
+// Pull requests: a filled line, read for its shape over time, with the latest value marked.
+function prArea(points: AxisPoint[]): string {
+  const f = frame(points.length);
+  const max = Math.max(1, ...points.map((p) => p.prs));
+  const yAt = (v: number) => PT + plotH - (v / max) * plotH;
+  const pts = points.map((p, i) => `${f.xAt(i).toFixed(1)},${yAt(p.prs).toFixed(1)}`);
+  const base = (PT + plotH).toFixed(1);
+  const area = points.length > 1 ? `<polygon points="${f.xAt(0).toFixed(1)},${base} ${pts.join(" ")} ${f.xAt(points.length - 1).toFixed(1)},${base}" class="ch-area"/>` : "";
+  const line = points.length > 1 ? `<polyline points="${pts.join(" ")}" class="ch-line ch-pr"/>` : "";
+  const hits = points.map((p, i) => `<rect x="${(f.xAt(i) - f.step / 2).toFixed(1)}" y="${PT}" width="${f.step.toFixed(1)}" height="${plotH}" class="ch-hit"><title>${esc(p.title)}</title></rect>`).join("");
+  const li = points.length - 1;
+  const dot = `<circle cx="${f.xAt(li).toFixed(1)}" cy="${yAt(points[li].prs).toFixed(1)}" r="3" class="ch-dot ch-pr"/>`;
+  return figure("Pull requests merged", `<b>${esc(fmtNum(total(points, "prs")))}</b>`, yGrid(max, yAt) + area + line + dot + hits + xLabels(points, f), "Pull requests merged per period");
+}
 
-  const addLine = n > 1 ? `<polyline points="${poly(points.map((p) => p.additions), yR)}" class="ch-line ch-add"/>` : "";
-  const delLine = n > 1 ? `<polyline points="${poly(points.map((p) => p.deletions), yR)}" class="ch-line ch-del"/>` : "";
-  const prLine = n > 1 ? `<polyline points="${poly(points.map((p) => p.prs), yL)}" class="ch-line ch-pr"/>` : "";
-
-  const dots = points.map((p, i) => {
-    const cx = xAt(i).toFixed(1);
-    return `<circle cx="${cx}" cy="${yR(p.additions).toFixed(1)}" r="2.2" class="ch-dot ch-add"><title>${esc(p.title)}</title></circle>` +
-      `<circle cx="${cx}" cy="${yL(p.prs).toFixed(1)}" r="2.2" class="ch-dot ch-pr"><title>${esc(p.title)}</title></circle>`;
+// Lines changed: diverging columns, added grows up in green and removed grows down in red, on one scale.
+function lineDiverging(points: AxisPoint[]): string {
+  const f = frame(points.length);
+  const max = Math.max(1, ...points.map((p) => Math.max(p.additions, p.deletions)));
+  const mid = PT + plotH / 2, half = plotH / 2;
+  const w = Math.max(3, Math.min(18, f.step * 0.62));
+  const bars = points.map((p, i) => {
+    const x = (f.xAt(i) - w / 2).toFixed(1);
+    const up = (p.additions / max) * half, down = (p.deletions / max) * half;
+    return `<g><title>${esc(p.title)}</title><rect x="${x}" y="${(mid - up).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(p.additions ? 1 : 0, up).toFixed(1)}" rx="1.5" class="ch-up"/><rect x="${x}" y="${mid.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(p.deletions ? 1 : 0, down).toFixed(1)}" rx="1.5" class="ch-down"/></g>`;
   }).join("");
+  const axis = `<line x1="${PL}" y1="${mid}" x2="${CW - PR}" y2="${mid}" class="ch-zero"/>` +
+    `<text x="${PL - 6}" y="${PT + 7}" text-anchor="end" class="ch-axis">+${esc(fmtNum(max))}</text>` +
+    `<text x="${PL - 6}" y="${mid + 3}" text-anchor="end" class="ch-axis">0</text>` +
+    `<text x="${PL - 6}" y="${PT + plotH}" text-anchor="end" class="ch-axis">−${esc(fmtNum(max))}</text>`;
+  const note = `<span class="add">+${esc(fmtNum(total(points, "additions")))}</span> <span class="del">−${esc(fmtNum(total(points, "deletions")))}</span>`;
+  return figure("Lines added and removed", note, axis + bars + xLabels(points, f), "Lines added above the line and removed below it, per period");
+}
 
-  // Show at most ~7 evenly spaced X labels so labels never collide
-  const labelStride = Math.max(1, Math.ceil(n / 7));
-  // The last label always shows, so drop the evenly spaced one before it when the two would touch.
-  const lastStrided = Math.floor((n - 1) / labelStride) * labelStride;
-  const xLabels = points.map((p, i) => {
-    if (i !== 0 && i !== n - 1 && i % labelStride !== 0) return "";
-    if (i === lastStrided && i !== n - 1 && n - 1 - i < labelStride * 0.75) return "";
-    return `<text x="${xAt(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="ch-axis">${esc(p.label)}</text>`;
+// Net size: a running total of added minus removed, so growth and cleanups read as slope.
+function netStep(points: AxisPoint[]): string {
+  const f = frame(points.length);
+  let run = 0;
+  const cum = points.map((p) => (run += p.additions - p.deletions));
+  const lo = Math.min(0, ...cum), hi = Math.max(1, ...cum);
+  const yAt = (v: number) => PT + plotH - ((v - lo) / (hi - lo || 1)) * plotH;
+  const path = cum.map((v, i) => {
+    const x0 = (PL + f.step * i).toFixed(1), x1 = (PL + f.step * (i + 1)).toFixed(1), y = yAt(v).toFixed(1);
+    return `${i === 0 ? "M" : "L"}${x0},${y} L${x1},${y}`;
+  }).join(" ");
+  const grid = [lo, (lo + hi) / 2, hi].map((v) => {
+    const y = yAt(v).toFixed(1);
+    return `<line x1="${PL}" y1="${y}" x2="${CW - PR}" y2="${y}" class="ch-grid"/><text x="${PL - 6}" y="${Number(y) + 3}" text-anchor="end" class="ch-axis">${esc(fmtNum(v))}</text>`;
   }).join("");
+  const hits = points.map((p, i) => `<rect x="${(PL + f.step * i).toFixed(1)}" y="${PT}" width="${f.step.toFixed(1)}" height="${plotH}" class="ch-hit"><title>${esc(`${p.label}: ${cum[i] >= 0 ? "+" : "−"}${Math.abs(cum[i]).toLocaleString("en-US")} lines so far`)}</title></rect>`).join("");
+  return figure("Net lines, running total", `<b>${cum[cum.length - 1] >= 0 ? "+" : "−"}${esc(fmtNum(Math.abs(cum[cum.length - 1] ?? 0)))}</b>`, grid + `<path d="${path}" class="ch-line ch-net"/>` + hits + xLabels(points, f), "Running total of lines added minus lines removed");
+}
 
-  return `<figure class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ariaLabel)}">${grid}${bars}${addLine}${delLine}${prLine}${dots}${xLabels}</svg>` +
-    `<figcaption class="ch-legend">` +
-    `<span><i class="lg-bar"></i>Commits</span>` +
-    `<span><i class="lg-pr"></i>Pull requests</span>` +
-    `<span class="lg-axis">left axis</span>` +
-    `<span><i class="lg-add"></i>Lines added</span>` +
-    `<span><i class="lg-del"></i>Lines removed</span>` +
-    `<span class="lg-axis">right axis</span>` +
-    `</figcaption></figure>`;
+// A strip of squares, one per period, shaded by commits, for the rhythm at a glance.
+export function activityStripHtml(points: AxisPoint[]): string {
+  if (!points.length) return "";
+  const max = Math.max(1, ...points.map((p) => p.commits));
+  const cells = points.map((p) => {
+    const level = p.commits === 0 ? 0 : Math.max(1, Math.ceil((p.commits / max) * 4));
+    return `<li class="l${level}" title="${esc(p.title)}"><span class="visually-hidden">${esc(p.title)}</span></li>`;
+  }).join("");
+  return `<div class="strip"><ol style="--n:${points.length}">${cells}</ol><p class="strip-key"><span>${esc(points[0].label)}</span><span class="strip-scale" aria-hidden="true">less<i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>more</span><span>${esc(points[points.length - 1].label)}</span></p></div>`;
+}
+
+export function activityChartsHtml(points: AxisPoint[]): string {
+  if (!points.length) return "";
+  return `<div class="minis">${commitColumns(points)}${prArea(points)}${lineDiverging(points)}${netStep(points)}</div>`;
 }
 
 export function languageBarsHtml(languages: { name: string; projects: number }[]): string {

@@ -17,7 +17,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { parseKeywords, scanCard, scanCardDetailed } from "../aggregator/privacy";
 import {
-  audienceSplitHtml, languageBarsHtml, multiAxisChartSvg, relativeTime,
+  activityChartsHtml, activityStripHtml, audienceSplitHtml, languageBarsHtml, relativeTime,
   renderStatsTerminal, weeklyToPoints, yearlyToPoints,
 } from "./charts";
 import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
@@ -1177,11 +1177,13 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
   const tech = (url.searchParams.get("tech") ?? "").trim().slice(0, 64);
   const kind = (url.searchParams.get("kind") ?? "").trim().slice(0, 64);
   const project = (url.searchParams.get("project") ?? "").trim().slice(0, 64);
-  const tLow = tech.toLowerCase(), kLow = kind.toLowerCase(), pLow = project.toLowerCase();
+  const model = (url.searchParams.get("model") ?? "").trim().slice(0, 64);
+  const tLow = tech.toLowerCase(), kLow = kind.toLowerCase(), pLow = project.toLowerCase(), mLow = model.toLowerCase();
 
   const cards = all.filter((c) => {
     if (kLow && c.kind.toLowerCase() !== kLow) return false;
     if (pLow && (c.project ?? "").toLowerCase() !== pLow) return false;
+    if (mLow && !(c.source?.models ?? []).some((m) => m.toLowerCase() === mLow)) return false;
     if (tLow) {
       const stack = [...(c.skills ?? []), ...(c.languages ?? []), ...(c.libraries ?? []), ...(c.tools ?? [])];
       if (!stack.some((s) => s.toLowerCase() === tLow)) return false;
@@ -1191,7 +1193,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
 
   if (wantsMarkdown(req) || isTerminalClient(req)) {
     const lines = [`# Work`, ""];
-    if (tech || kind || project) lines.push(`Filter: ${[tech && `tech=${tech}`, kind && `kind=${kind}`, project && `project=${project}`].filter(Boolean).join(", ")}`, "");
+    if (tech || kind || project || model) lines.push(`Filter: ${[tech && `tech=${tech}`, kind && `kind=${kind}`, project && `project=${project}`, model && `model=${model}`].filter(Boolean).join(", ")}`, "");
     lines.push(`${cards.length} of ${all.length} sessions`, "");
     for (const c of cards.slice(0, 50)) {
       lines.push(`- **${c.title}** (${c.date}${c.project ? ` · ${c.project}` : ""} · ${c.kind})`);
@@ -1208,36 +1210,43 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     return htmlReply(req, layout("Work", `<h1 class="ftitle">work/</h1><p class="lede">Nothing here yet.</p>`, { heading: false }), { cache: "public, max-age=30, stale-while-revalidate=60", vary: "Accept, User-Agent" });
   }
 
-  const count = (key: "libraries" | "tools" | "skills" | "languages") => {
+  const tally = (pick: (c: Card) => string[] | undefined) => {
     const m = new Map<string, number>();
-    for (const c of all) for (const x of c[key] ?? []) m.set(x, (m.get(x) ?? 0) + 1);
+    for (const c of all) for (const x of new Set(pick(c) ?? [])) m.set(x, (m.get(x) ?? 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
-  // Each facet shows its most used values, eight on a wide screen and four on a phone,
-  // and the rest behind a native disclosure.
-  const TOP = 8, PHONE_TOP = 4;
-  const valueLink = ([n, c]: [string, number], i = 0) => {
-    const active = tLow === n.toLowerCase();
-    const href = active ? "/work" : `/work?tech=${encodeURIComponent(n)}`;
-    const cls = i >= PHONE_TOP ? ` class="wide"` : "";
-    return `<a href="${href}"${cls}${active ? ` aria-current="true"` : ""}>${esc(n)}${c > 1 ? `<span class="ct">${c}</span>` : ""}</a>`;
-  };
-  const facets = (["skills", "languages", "libraries", "tools"] as const)
-    .map((k) => {
-      const items = count(k);
+  // Each facet is a narrow bar chart: the most used values as rows whose bar is their share of the top one,
+  // six on a wide screen and four on a phone, and the rest behind a native disclosure. Every row filters.
+  const TOP = 6, PHONE_TOP = 4;
+  const facetDefs = [
+    { name: "skills", param: "tech", active: tLow, items: tally((c) => c.skills) },
+    { name: "languages", param: "tech", active: tLow, items: tally((c) => c.languages) },
+    { name: "libraries", param: "tech", active: tLow, items: tally((c) => c.libraries) },
+    { name: "tools", param: "tech", active: tLow, items: tally((c) => c.tools) },
+    { name: "LLMs", param: "model", active: mLow, items: tally((c) => c.source?.models) },
+  ];
+  const facets = facetDefs
+    .map(({ name, param, active, items }) => {
       if (!items.length) return "";
+      const max = items[0][1];
+      const row = ([n, c]: [string, number], i: number) => {
+        const on = active === n.toLowerCase();
+        const href = on ? "/work" : `/work?${param}=${encodeURIComponent(n)}`;
+        const pct = Math.max(2, Math.round((c / max) * 100));
+        return `<li${i >= PHONE_TOP && i < TOP ? ` class="wide"` : ""}><a href="${href}" style="--p:${pct}%"${on ? ` aria-current="true"` : ""} title="${esc(n)}: ${c} ${c === 1 ? "session" : "sessions"}"><span class="bl">${esc(n)}</span><span class="bc">${c}</span></a></li>`;
+      };
       const top = items.slice(0, TOP), rest = items.slice(TOP);
       // Keep an active filter visible even when it sits past the first few.
-      const opened = items.slice(PHONE_TOP).some(([n]) => n.toLowerCase() === tLow) ? " open" : "";
+      const opened = items.slice(PHONE_TOP).some(([n]) => n.toLowerCase() === active) ? " open" : "";
       const more = items.length > PHONE_TOP
-        ? `<details class="fmore${rest.length ? "" : " phone"}"${opened}><summary>${rest.length ? `<span class="wide">${rest.length}</span>` : ""}<span class="narrow">${items.length - PHONE_TOP}</span> more<span class="visually-hidden"> ${k}</span><span class="arr" aria-hidden="true">→</span></summary>${rest.length ? `<p class="tags">${rest.map((x) => valueLink(x)).join("")}</p>` : ""}</details>`
+        ? `<details class="fmore${rest.length ? "" : " phone"}"${opened}><summary>${rest.length ? `<span class="wide">${rest.length}</span>` : ""}<span class="narrow">${items.length - PHONE_TOP}</span> more<span class="visually-hidden"> ${name}</span><span class="arr" aria-hidden="true">→</span></summary>${rest.length ? `<ol class="brows">${rest.map((x, i) => row(x, i + TOP)).join("")}</ol>` : ""}</details>`
         : "";
-      return `<div class="facet-row"><h2 class="fk">${k}</h2><div class="fv"><p class="tags">${top.map(valueLink).join("")}</p>${more}</div></div>`;
+      return `<section class="fchart"><h2 class="fk">${name}<span>${items.length}</span></h2><ol class="brows">${top.map(row).join("")}</ol>${more}</section>`;
     })
     .join("");
 
-  const filterNote = tech || kind || project
-    ? `<p class="filtered">Showing ${cards.length} of ${all.length} with <b>${esc(tech || kind || project)}</b><a href="/work">Clear</a></p>`
+  const filterNote = tech || kind || project || model
+    ? `<p class="filtered">Showing ${cards.length} of ${all.length} with <b>${esc(tech || kind || project || model)}</b><a href="/work">Clear</a></p>`
     : "";
 
   const byMonth = new Map<string, Card[]>();
@@ -1331,10 +1340,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
 
   const prByYear = new Map(summary.pullRequests.years.map((y) => [y.year, y.merged]));
   const points = weekly.length >= 3 ? weeklyToPoints(weekly) : yearlyToPoints(summary);
-  const chartTitle = weekly.length >= 3
-    ? `Recent ${weekly.length} active weeks: commits, pull requests, and lines changed`
-    : `Yearly commits, pull requests, and lines changed`;
-  const chartSvg = multiAxisChartSvg(points, chartTitle);
+  const chartSvg = activityStripHtml(points) + activityChartsHtml(points);
 
   const fmt = (v: number) => v.toLocaleString("en-US");
   const rows = [...summary.years].reverse().map((y) =>
@@ -1345,7 +1351,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
   const body = `<h1 class="ftitle">stats/</h1>
 <p class="lede">Everything shipped across ${fmt(summary.totals.projects)} projects in ${fmt(summary.totals.activeWeeks)} active weeks.${pBadge ? ` <span class="presence">${pBadge}</span>` : ""}</p>
 <ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li></ul>
-<h2 class="mhead">${weekly.length >= 3 ? "Recent activity" : "Activity by year"}</h2>
+<h2 class="mhead">${weekly.length >= 3 ? `Recent activity<span>last ${weekly.length} weeks</span>` : "Activity by year"}</h2>
 ${chartSvg}
 <h2 class="mhead">Human visits vs. agent reads</h2>
 ${audienceSplitHtml(humanTotal, agentTotal)}
