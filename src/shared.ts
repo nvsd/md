@@ -138,10 +138,12 @@ export function crumbHere(text: string, trailingSep = false): string {
   return `<span class="here" aria-current="page">${esc(text)}</span>${trailingSep ? SEP : ""}`;
 }
 
-export function navBar(crumbs: string, site: SiteConfig): string {
+export function navBar(crumbs: string, site: SiteConfig, canonical = ""): string {
+  // The link to the page you're on is marked, so a phone can drop it and give the breadcrumb room.
+  const here = (path: string) => (canonical.replace(/\/$/, "").endsWith(path) ? ` aria-current="page"` : "");
   const internal = [
-    `<a href="/work">Work</a>`,
-    ...(site.hasStats ? [`<a href="/stats">Stats</a>`] : []),
+    `<a href="/work"${here("/work")}>Work</a>`,
+    ...(site.hasStats ? [`<a href="/stats"${here("/stats")}>Stats</a>`] : []),
   ];
   const external = site.links.map((l) => `<a href="${esc(l.url)}" rel="me">${esc(l.label)}</a>`);
   const all = [...internal, ...external];
@@ -189,5 +191,5 @@ export function renderPage(opts: PageOptions): string {
   if (opts.script) head.push(`<script type="module" src="${esc(opts.script)}"></script>`);
   if (extra) head.push(extra);
   const mainAttr = opts.mainClass ? ` class="${esc(opts.mainClass)}"` : "";
-  return `<!doctype html><html lang="en"><head>${head.join("")}</head><body><a class="skip" href="#main">Skip to content</a>${navBar(opts.crumbs, opts.site)}<main id="main"${mainAttr}>${opts.body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head>${head.join("")}</head><body><a class="skip" href="#main">Skip to content</a>${navBar(opts.crumbs, opts.site, opts.canonical)}<main id="main"${mainAttr}>${opts.body}</main></body></html>`;
 }
