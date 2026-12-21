@@ -13,6 +13,7 @@ export type AxisPoint = {
 };
 
 function fmtNum(n: number): string {
+  if (n < 0) return `−${fmtNum(-n)}`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1).replace(/\.0$/, "")}k`;
   return String(Math.round(n));
@@ -161,7 +162,8 @@ export function activityStripHtml(points: AxisPoint[]): string {
   if (!points.length) return "";
   const max = Math.max(1, ...points.map((p) => p.commits));
   const cells = points.map((p) => {
-    const level = p.commits === 0 ? 0 : Math.max(1, Math.ceil((p.commits / max) * 4));
+    // A log scale, so one huge week doesn't flatten every other week to the lightest shade.
+    const level = p.commits === 0 ? 0 : Math.max(1, Math.ceil((Math.log1p(p.commits) / Math.log1p(max)) * 4));
     return `<li class="l${level}" title="${esc(p.title)}"><span class="visually-hidden">${esc(p.title)}</span></li>`;
   }).join("");
   return `<div class="strip"><ol style="--n:${points.length}">${cells}</ol><p class="strip-key"><span>${esc(points[0].label)}</span><span class="strip-scale" aria-hidden="true">less<i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>more</span><span>${esc(points[points.length - 1].label)}</span></p></div>`;
