@@ -1,12 +1,12 @@
 {
-  "updated": "2026-12-21",
-  "cursor": "2026-12-21T21:43:09.572Z",
+  "updated": "2026-12-22",
+  "cursor": "2026-12-22T19:56:57.858Z",
   "totals": {
-    "commits": 63862,
-    "additions": 8149234,
-    "deletions": 4826542,
-    "net": 3322692,
-    "projects": 56,
+    "commits": 63925,
+    "additions": 8230592,
+    "deletions": 4849268,
+    "net": 3381324,
+    "projects": 57,
     "activeWeeks": 58,
     "firstYear": 2020
   },
@@ -31,15 +31,15 @@
     },
     {
       "year": 2026,
-      "commits": 63365,
-      "additions": 7923060,
-      "deletions": 4735217
+      "commits": 63428,
+      "additions": 8004418,
+      "deletions": 4757943
     }
   ],
   "languages": [
     {
       "name": "TypeScript",
-      "projects": 37
+      "projects": 38
     },
     {
       "name": "Rust",
@@ -64,11 +64,11 @@
   ],
   "pullRequests": {
     "totals": {
-      "opened": 8886,
-      "merged": 8643,
-      "open": 7,
+      "opened": 8918,
+      "merged": 8672,
+      "open": 9,
       "reviewed": 13,
-      "issues": 552
+      "issues": 555
     },
     "years": [
       {
@@ -88,14 +88,14 @@
       },
       {
         "year": 2026,
-        "opened": 8851,
-        "merged": 8617
+        "opened": 8883,
+        "merged": 8646
       }
     ]
   },
   "coverage": {
     "source": "ledger",
-    "prs": 8643,
+    "prs": 8672,
     "directCommits": 366,
     "backfilledAt": "2026-12-17T11:14:40.155Z"
   }
