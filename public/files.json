@@ -123,6 +123,14 @@
     "about": "Instructions an agent can load to do one job well.",
     "files": [
       {
+        "title": "voice-edit",
+        "path": "skills/voice-edit/SKILL.md",
+        "date": "2026-12-23",
+        "updated": "2026-12-23",
+        "labels": [],
+        "backlinks": []
+      },
+      {
         "title": "source-breakdown",
         "path": "skills/source-breakdown/SKILL.md",
         "date": "2026-12-16",

@@ -7,6 +7,13 @@
       "description": "Turn an article, blog series, talk or other source into a step-by-step markdown note for zack.md, with strict front matter and labels from the zack.md taxonomy, a humanizer pass, and a link from the homepage. Use when asked to \"break down\", \"turn into steps\" or \"make a zack.md note\" from a URL or document.",
       "url": "/skills/source-breakdown/SKILL.md",
       "digest": "sha256:d6434c9cad7c9c68d7544f8a952b21e45a68544bcb130f33e433d090df6c7326"
+    },
+    {
+      "name": "voice-edit",
+      "type": "skill-md",
+      "description": "Light copy-editor for raw thoughts, posts, essays, and voice transcripts that keeps a deadpan, spoken-word voice without polish, em dashes, or unwanted restructuring. Use when asked to clean up, tighten, un-AI, or lightly edit drafts, including when the user passes \"sfw\" for boosted or ad-safe posts.",
+      "url": "/skills/voice-edit/SKILL.md",
+      "digest": "sha256:073bfc69cbe29703aecd645f942b21b3902ac77c8f1f3683b94ae373df9662ae"
     }
   ]
 }

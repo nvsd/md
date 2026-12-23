@@ -6,6 +6,13 @@
       "files": [
         "SKILL.md"
       ]
+    },
+    {
+      "name": "voice-edit",
+      "description": "Light copy-editor for raw thoughts, posts, essays, and voice transcripts that keeps a deadpan, spoken-word voice without polish, em dashes, or unwanted restructuring. Use when asked to clean up, tighten, un-AI, or lightly edit drafts, including when the user passes \"sfw\" for boosted or ad-safe posts.",
+      "files": [
+        "SKILL.md"
+      ]
     }
   ]
 }

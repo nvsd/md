@@ -12,6 +12,14 @@
   ],
   "items": [
     {
+      "id": "https://zack.md/skills/voice-edit/SKILL.md",
+      "url": "https://zack.md/skills/voice-edit/SKILL.md",
+      "title": "voice-edit",
+      "summary": "Light copy-editor for raw thoughts, posts, essays, and voice transcripts that keeps a deadpan, spoken-word voice without polish, em dashes, or unwanted restructuring. Use when asked to clean up, tighten, un-AI, or lightly edit drafts, including when the user passes \"sfw\" for boosted or ad-safe posts.",
+      "date_published": "2026-12-23T00:00:00Z",
+      "date_modified": "2026-12-23T00:00:00Z"
+    },
+    {
       "id": "https://zack.md/product/deep-not-wide.md",
       "url": "https://zack.md/product/deep-not-wide.md",
       "title": "Deep, not wide: a glossary for judging product features",
