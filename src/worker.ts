@@ -332,7 +332,8 @@ function latelyHtml(cards: Card[]): string {
   if (!recent.length) return "";
   const rows = recent.map((c) => {
     const tag = c.project || c.domain || c.kind;
-    return `<li class="lately-item"><a href="/build-log">${esc(c.title)}</a><span class="lately-meta">${esc(tag)}<span class="lm-date"> · ${esc(c.date)}</span></span></li>`;
+    const href = c.project ? `/build-log?project=${encodeURIComponent(c.project)}` : "/build-log";
+    return `<li class="lately-item"><a href="${esc(href)}">${esc(c.title)}</a><span class="lately-meta">${esc(tag)}<span class="lm-date"> · ${esc(c.date)}</span></span></li>`;
   }).join("");
   return `<section class="lately" aria-label="Shipped lately"><div class="lately-head"><span>Shipped lately</span><a href="/build-log">all ${cards.length} →</a></div><ul class="lately-list">${rows}</ul></section>`;
 }
@@ -993,6 +994,10 @@ const MAX_FETCH_PER_SYNC = 12; // stay well below Cloudflare Workers' 50-subrequ
 
 type PublicCardsBlob = { at: number; shas: Record<string, string>; cards: Card[]; complete: boolean };
 
+const cardSortKey = (c: Card) => c.source?.ended_at ?? c.source?.started_at ?? `${c.date}T00:00:00Z`;
+const compareCardsDesc = (a: Card, b: Card) =>
+  b.date.localeCompare(a.date) || cardSortKey(b).localeCompare(cardSortKey(a)) || a.id.localeCompare(b.id);
+
 async function syncPublicCards(env: Env, existing?: PublicCardsBlob | null): Promise<Card[]> {
   if (publicCardsInflight) return publicCardsInflight;
   publicCardsInflight = (async () => {
@@ -1044,7 +1049,7 @@ async function syncPublicCards(env: Env, existing?: PublicCardsBlob | null): Pro
         }
       }
 
-      nextCards.sort((a, b) => b.date.localeCompare(a.date));
+      nextCards.sort(compareCardsDesc);
       const complete = toFetch.length <= MAX_FETCH_PER_SYNC;
       publicCardsCache = { at: Date.now(), cards: nextCards };
       if (hasWork(env)) {
@@ -1109,7 +1114,7 @@ async function decide(path: string, url: URL, req: Request, env: ReviewEnv): Pro
     const card = await readCard(env, ref.path, ref.sha);
     const { blocks } = scanCardDetailed(card);
     if (blocks.length) return done(`Not approved, looks private: ${blocks[0]}`, 400);
-    list = [card, ...list.filter((c) => c.id !== id)].sort((a, b) => b.date.localeCompare(a.date));
+    list = [card, ...list.filter((c) => c.id !== id)].sort(compareCardsDesc);
     await env.WORK.put(APPROVED_KEY, JSON.stringify(list));
   }
   await env.WORK.put(`d:${id}`, "", { metadata: { d: action === "approve" ? "approved" : "rejected" } });
@@ -1200,7 +1205,9 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     if (tech || kind || project || model) lines.push(`Filter: ${[tech && `tech=${tech}`, kind && `kind=${kind}`, project && `project=${project}`, model && `model=${model}`].filter(Boolean).join(", ")}`, "");
     lines.push(`${cards.length} of ${all.length} sessions`, "");
     for (const c of cards.slice(0, 50)) {
-      lines.push(`- **${c.title}** (${c.date}${c.project ? ` · ${c.project}` : ""} · ${c.kind})`);
+      const pUrl = projectUrl(c.project);
+      const projLabel = c.project ? (pUrl ? `[${c.project}](${pUrl})` : c.project) : "";
+      lines.push(`- **${c.title}** (${c.date}${projLabel ? ` · ${projLabel}` : ""} · ${c.kind})`);
       const lead = c.takeaway || c.summary || c.result || "";
       if (lead) lines.push(`  ${lead}`);
     }
@@ -1223,6 +1230,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
   // six on a wide screen and four on a phone, and the rest behind a native disclosure. Every row filters.
   const TOP = 6, PHONE_TOP = 4;
   const facetDefs = [
+    { name: "projects", param: "project", active: pLow, items: tally((c) => (c.project ? [c.project] : [])) },
     { name: "skills", param: "tech", active: tLow, items: tally((c) => c.skills) },
     { name: "languages", param: "tech", active: tLow, items: tally((c) => c.languages) },
     { name: "libraries", param: "tech", active: tLow, items: tally((c) => c.libraries) },
@@ -1249,8 +1257,12 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     })
     .join("");
 
+  const activeProjUrl = project ? projectUrl(project) : undefined;
+  const projExtHtml = activeProjUrl
+    ? `<a href="${esc(activeProjUrl)}" rel="noopener">${esc(shortProjectLinkLabel(activeProjUrl))} ↗</a>`
+    : "";
   const filterNote = tech || kind || project || model
-    ? `<p class="filtered">Showing ${cards.length} of ${all.length} with <b>${esc(tech || kind || project || model)}</b><a href="/build-log">Clear</a></p>`
+    ? `<p class="filtered">Showing ${cards.length} of ${all.length} with <b>${esc(tech || kind || project || model)}</b>${projExtHtml}<a href="/build-log">Clear</a></p>`
     : "";
 
   const byMonth = new Map<string, Card[]>();
@@ -1280,14 +1292,33 @@ ${timeline}`, { heading: false });
   return htmlReply(req, page, { cache: "public, max-age=30, stale-while-revalidate=120", vary: "Accept, User-Agent" });
 }
 
+function projectUrl(name?: string): string | undefined {
+  if (!name || !SITE.building?.length) return undefined;
+  const low = name.trim().toLowerCase();
+  return SITE.building.find((b) => b.name.toLowerCase() === low)?.url;
+}
+
+function shortProjectLinkLabel(href: string): string {
+  try {
+    const u = new URL(href);
+    const path = u.pathname.replace(/^\/+|\/+$/g, "");
+    if (u.hostname === "github.com" && path) return path;
+    return u.hostname.replace(/^www\./, "");
+  } catch {
+    return href;
+  }
+}
+
 // One session on /build-log: its title and date, where it happened, what came of it, and the skills it used.
 function workEntry(c: Card): string {
   const link = (param: string, value?: string) =>
     value ? `<a href="/build-log?${param}=${encodeURIComponent(value)}">${esc(value)}</a>` : "";
+  const pUrl = projectUrl(c.project);
   const s = c.source;
   const secs = s?.active_seconds ?? s?.duration_seconds;
   const meta = [
     link("project", c.project),
+    pUrl ? `<a href="${esc(pUrl)}" rel="noopener" title="${esc(`${c.project} (${shortProjectLinkLabel(pUrl)})`)}">${esc(shortProjectLinkLabel(pUrl))} ↗</a>` : "",
     link("kind", c.kind),
     s?.app ? `<span>${esc(s.app)}</span>` : "",
     secs !== undefined ? `<span>${esc(formatDuration(secs))}</span>` : "",

@@ -27,4 +27,10 @@ building:
   - name: BuildWithFriends
     url: https://buildwithfriends.dev
     swatches: ["oklch(0.549 0.228 294.32)", "oklch(0.121 0.004 245.47)", "oklch(0.97 0.003 264.54)"]
+  - name: Doomed
+    url: https://github.com/builtbyfriends/doomed
+    swatches: ["#e8502e", "#0d1117", "#f0f6fc"]
+  - name: Vein
+    url: https://github.com/builtbyfriends/vein
+    swatches: ["#b91c1c", "#18181b", "#f4f4f5"]
 ---

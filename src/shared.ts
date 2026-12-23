@@ -7,12 +7,18 @@ export type SiteLink = {
   url: string;
 };
 
+export type SiteProject = {
+  name: string;
+  url: string;
+};
+
 export type SiteConfig = {
   name: string;
   host: string;
   origin: string;
   description: string;
   links: SiteLink[];
+  building?: SiteProject[];
   hasVoice: boolean;
   hasStats: boolean;
 };

@@ -71,6 +71,7 @@ const SITE = {
 	origin: siteOrigin,
 	description: siteDescription,
 	links: siteLinks,
+	building: siteBuilding.map(({ name, url }) => ({ name, url })),
 	hasVoice,
 	hasStats,
 };
