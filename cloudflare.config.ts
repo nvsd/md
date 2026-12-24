@@ -23,6 +23,7 @@ export default defineConfig({
 		env: {
 			ASSETS: bindings.assets(),
 			WORK: bindings.kv(),
+			MEDIA: bindings.r2({ name: "zack-md-media" }),
 			WORKLOG_REPO: bindings.text("nvsd/worklog"),
 			GITHUB_API: bindings.text("https://api.github.com"),
 			ACCESS_TEAM_DOMAIN: bindings.secret(),

@@ -41,6 +41,7 @@ export { Stats };
 interface Env {
   ASSETS: Fetcher;
   WORK?: KVNamespace;
+  MEDIA?: R2Bucket;
   ACCESS_TEAM_DOMAIN?: string; // e.g. team.cloudflareaccess.com
   ACCESS_AUD?: string; // Application Audience tag of the Access app for /review
   GITHUB_TOKEN?: string; // fine-grained, read-only Contents on the worklog repo
@@ -665,6 +666,7 @@ export default {
       }
       if (path === "/visit") return countVisit(req, env, ctx, url);
       if (path === "/api/visits") return visitsApi(req, ctx);
+      if (isRead && path.startsWith("/media/")) return mediaResponse(req, env, path.slice("/media/".length));
       if (isRead && path === "/api/timeline") return timelineResponse(req, env, ctx, url);
       if (path === "/api/presence") return presenceApi(req, env, ctx);
       if (path === "/api/stats/summary") return statsSummary(req, ctx);
@@ -1053,6 +1055,117 @@ async function decisions(env: WorkEnv): Promise<Map<string, Decision>> {
   return out;
 }
 
+type WorkGroupMedia = { key: string; kind: "image" | "video"; role?: string; caption?: string };
+type WorkGroup = {
+  id: string; title: string; date_range?: string;
+  phases?: string[]; proofs?: string[]; gains?: string[];
+  metrics?: { label: string; value: string }[];
+  media?: WorkGroupMedia[];
+  card_ids?: string[];
+};
+type ProjectGroups = { project: string; updated?: string; groups: WorkGroup[] };
+type PublicGroupsBlob = { at: number; shas: Record<string, string>; projects: ProjectGroups[] };
+
+const PUBLIC_GROUPS_KEY = "public_groups_v1";
+let publicGroupsCache: { at: number; projects: ProjectGroups[] } | undefined;
+let publicGroupsInflight: Promise<ProjectGroups[]> | undefined;
+
+async function mediaResponse(req: Request, env: Env, key: string): Promise<Response> {
+  if (!env.MEDIA || !/^[0-9a-f]{12}\.(?:png|jpe?g|webp|gif|mp4|webm)$/i.test(key)) {
+    return new Response("Not found", { status: 404 });
+  }
+  const rangeHeader = req.headers.get("range");
+  let range: R2Range | undefined;
+  if (rangeHeader) {
+    const m = rangeHeader.match(/^bytes=(\d+)-(\d*)$/);
+    if (m) {
+      const offset = Number(m[1]);
+      range = m[2] ? { offset, length: Number(m[2]) - offset + 1 } : { offset };
+    }
+  }
+  const obj = req.method === "HEAD" ? await env.MEDIA.head(key) : await env.MEDIA.get(key, range ? { range } : undefined);
+  if (!obj) return new Response("Not found", { status: 404 });
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  headers.set("etag", obj.httpEtag);
+  headers.set("accept-ranges", "bytes");
+  headers.set("cache-control", "public, max-age=31536000, immutable");
+  if (req.method === "HEAD") {
+    headers.set("content-length", String(obj.size));
+    return new Response(null, { status: 200, headers });
+  }
+  const body = (obj as R2ObjectBody).body;
+  if (range && "offset" in range) {
+    const start = range.offset;
+    const len = range.length !== undefined ? Math.min(range.length, obj.size - start) : obj.size - start;
+    const end = start + len - 1;
+    headers.set("content-range", `bytes ${start}-${end}/${obj.size}`);
+    headers.set("content-length", String(len));
+    return new Response(body, { status: 206, headers });
+  }
+  headers.set("content-length", String(obj.size));
+  return new Response(body, { status: 200, headers });
+}
+
+async function syncPublicGroups(env: Env, existing?: PublicGroupsBlob | null): Promise<ProjectGroups[]> {
+  if (publicGroupsInflight) return publicGroupsInflight;
+  publicGroupsInflight = (async () => {
+    try {
+      if (!hasRepo(env)) return existing?.projects ?? [];
+      const res = await gh(env, "/git/trees/main?recursive=1");
+      if (!res.ok) return existing?.projects ?? [];
+      const { tree } = (await res.json()) as { tree: { path: string; type: string; sha: string }[] };
+      const refs = tree.filter((t) => t.type === "blob" && /^groups\/[a-z0-9-]+\.json$/i.test(t.path));
+      const prevMap = new Map<string, ProjectGroups>((existing?.projects ?? []).map((p) => [p.project.toLowerCase(), p]));
+      const prevShas = existing?.shas ?? {};
+      const nextProjects: ProjectGroups[] = [];
+      const nextShas: Record<string, string> = {};
+      for (const ref of refs) {
+        const slug = ref.path.slice("groups/".length, -".json".length).toLowerCase();
+        const cached = prevMap.get(slug);
+        if (cached && prevShas[ref.path] === ref.sha) {
+          nextProjects.push(cached);
+          nextShas[ref.path] = ref.sha;
+          continue;
+        }
+        const raw = await gh(env, `/contents/${ref.path}?ref=main`, "application/vnd.github.raw+json");
+        if (!raw.ok) continue;
+        const parsed = (await raw.json()) as ProjectGroups;
+        if (parsed?.project && Array.isArray(parsed.groups)) {
+          nextProjects.push(parsed);
+          nextShas[ref.path] = ref.sha;
+        }
+      }
+      publicGroupsCache = { at: Date.now(), projects: nextProjects };
+      if (hasWork(env)) {
+        await env.WORK.put(PUBLIC_GROUPS_KEY, JSON.stringify({ at: Date.now(), shas: nextShas, projects: nextProjects } satisfies PublicGroupsBlob)).catch(() => {});
+      }
+      return nextProjects;
+    } catch (err) {
+      console.error("public groups", err);
+      return existing?.projects ?? publicGroupsCache?.projects ?? [];
+    }
+  })().finally(() => { publicGroupsInflight = undefined; });
+  return publicGroupsInflight;
+}
+
+async function publicGroups(env: Env, ctx?: ExecutionContext): Promise<ProjectGroups[]> {
+  if (publicGroupsCache) {
+    if (ctx && Date.now() - publicGroupsCache.at > CARDS_TTL_MS) ctx.waitUntil(syncPublicGroups(env));
+    return publicGroupsCache.projects;
+  }
+  if (hasWork(env)) {
+    const kv = await env.WORK.get<PublicGroupsBlob>(PUBLIC_GROUPS_KEY, "json").catch(() => null);
+    if (kv?.projects?.length) {
+      publicGroupsCache = { at: Date.now(), projects: kv.projects };
+      if (ctx && Date.now() - kv.at > PUBLIC_CARDS_KV_TTL_MS) ctx.waitUntil(syncPublicGroups(env, kv));
+      return kv.projects;
+    }
+    return syncPublicGroups(env, kv);
+  }
+  return syncPublicGroups(env, null);
+}
+
 const approved = (env: WorkEnv): Promise<Card[]> => env.WORK.get<Card[]>(APPROVED_KEY, "json").then((v) => v ?? []);
 
 const PUBLIC_CARDS_KEY = "public_cards_v1";
@@ -1249,7 +1362,7 @@ function workTelemetryLine(cards: Card[]): string {
 }
 
 async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const all = await publicCards(env, ctx);
+  const [all, allGroups] = await Promise.all([publicCards(env, ctx), publicGroups(env, ctx)]);
   const tech = (url.searchParams.get("tech") ?? "").trim().slice(0, 64);
   const kind = (url.searchParams.get("kind") ?? "").trim().slice(0, 64);
   const project = (url.searchParams.get("project") ?? "").trim().slice(0, 64);
@@ -1350,11 +1463,35 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
       }).join("")
     : `<p class="lede">No sessions matched that filter. <a href="/build-log">Show everything</a></p>`;
 
+  const matchingGroups = (!tech && !kind && !model)
+    ? allGroups.filter((pg) => !pLow || pg.project.toLowerCase() === pLow)
+    : [];
+  const groupsHtml = matchingGroups.length
+    ? `<section class="wgroups" aria-label="Visual highlights">${matchingGroups.map((pg) => {
+        const pUrl = projectUrl(pg.project);
+        const headLink = pUrl ? ` <a class="wproj-ext" href="${esc(pUrl)}" rel="noopener">${esc(shortProjectLinkLabel(pUrl))} ↗</a>` : "";
+        return `<h2 class="mhead">${esc(pg.project)} visuals &amp; milestones${headLink}<span>${pg.groups.length}</span></h2>` +
+          pg.groups.map((g) => {
+            const tags = [...(g.gains ?? []), ...(g.proofs ?? [])].map((t) => `<span class="wtag">${esc(t)}</span>`).join("");
+            const metrics = (g.metrics ?? []).map((m) => `<span class="wstat"><b>${esc(m.value)}</b> ${esc(m.label)}</span>`).join("");
+            const media = (g.media ?? []).map((m) => {
+              const src = `/media/${encodeURIComponent(m.key)}`;
+              const el = m.kind === "video"
+                ? `<video src="${src}" autoplay loop muted playsinline controls preload="metadata"></video>`
+                : `<img src="${src}" alt="${esc(m.caption ?? g.title)}" loading="lazy">`;
+              return `<figure>${el}${m.caption ? `<figcaption>${esc(m.caption)}</figcaption>` : ""}</figure>`;
+            }).join("");
+            return `<article class="wgroup"><div class="wg-head"><h3>${esc(g.title)}</h3>${g.date_range ? `<span class="wg-date">${esc(g.date_range)}</span>` : ""}</div>${tags ? `<div class="wtags">${tags}</div>` : ""}${metrics ? `<div class="wmetrics">${metrics}</div>` : ""}${media ? `<div class="wmedia">${media}</div>` : ""}</article>`;
+          }).join("");
+      }).join("")}</section>`
+    : "";
+
   const page = layout("build-log", `<h1 class="ftitle">build-log/</h1>
 <h2 class="mhead first">Across all sessions</h2>
 ${workTelemetryLine(cards)}
 <section class="facets" aria-label="Filter by">${facets}</section>
 ${filterNote}
+${groupsHtml}
 ${timeline}`, { heading: false });
   return htmlReply(req, page, { cache: "public, max-age=30, stale-while-revalidate=120", vary: "Accept, User-Agent" });
 }

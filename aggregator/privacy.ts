@@ -4,11 +4,11 @@ export const BLOCK: [string, RegExp][] = [
   ["phone", /\+?\d[\d\s().-]{8,}\d/],
   ["secret-like", /\b(sk|pk|ghp|gho|xox[bp]|AKIA)[-_A-Za-z0-9]{10,}/],
   ["long token", /\b[A-Za-z0-9_-]{32,}\b/],
-  ["SECRET_NAME", /\b[A-Z][A-Z0-9]*_(KEY|SECRET|TOKEN|PASSWORD|CODE)\b/],
+  ["SECRET_NAME", /\b[A-Z][A-Z0-9_]*_(KEY|SECRET|TOKEN|PASSWORD|CODE)\b/],
   ["home path", /(\/Users\/|\/home\/|~\/)\S+/],
   ["ip", /\b\d{1,3}(\.\d{1,3}){3}\b/],
   ["session id", /session_[A-Za-z0-9]+/],
-  ["private key", /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/],
+  ["private key", /-{3,}\s*BEGIN [A-Z0-9 ]*PRIVATE KEY\s*-{3,}/],
 ];
 
 // Soft warnings: things worth glancing at before swiping right, without blocking approval.
