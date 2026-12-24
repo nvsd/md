@@ -2,6 +2,13 @@
   "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
   "skills": [
     {
+      "name": "scientific-method",
+      "type": "skill-md",
+      "description": "Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or iterating where \"it didn't work\" is a valid result.",
+      "url": "/skills/scientific-method/SKILL.md",
+      "digest": "sha256:4027034bcb0003219cc0a0769fb221382d1db589cb2577f89c2db17d62894902"
+    },
+    {
       "name": "show-work",
       "type": "skill-md",
       "description": "Puts finished work on a public project timeline as pictures, designs, or commits, after a privacy check. Use after building something people can see, when asked to show, screenshot, or post work, or to fill in a timeline that looks thin.",
@@ -21,6 +28,13 @@
       "description": "Light copy-editor for raw thoughts, posts, essays, and voice transcripts that keeps a deadpan, spoken-word voice without polish, em dashes, or unwanted restructuring. Use when asked to clean up, tighten, un-AI, or lightly edit drafts, including when the user passes \"sfw\" for boosted or ad-safe posts.",
       "url": "/skills/voice-edit/SKILL.md",
       "digest": "sha256:073bfc69cbe29703aecd645f942b21b3902ac77c8f1f3683b94ae373df9662ae"
+    },
+    {
+      "name": "wide-research",
+      "type": "skill-md",
+      "description": "Spawn 20 parallel fast research agents to map every practical and academic way people have solved a problem, then synthesize the full solution space. Use when exploring a hard design, architecture, algorithm, or product problem and you want broad coverage before picking an approach.",
+      "url": "/skills/wide-research/SKILL.md",
+      "digest": "sha256:e096e0da0e0cd765f6266a7ec0da3f3696ebb18331e64114dade326cfdfb1d4b"
     }
   ]
 }

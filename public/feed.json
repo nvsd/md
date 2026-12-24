@@ -12,10 +12,26 @@
   ],
   "items": [
     {
+      "id": "https://zack.md/skills/scientific-method/SKILL.md",
+      "url": "https://zack.md/skills/scientific-method/SKILL.md",
+      "title": "scientific-method",
+      "summary": "Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or iterating where \"it didn't work\" is a valid result.",
+      "date_published": "2026-12-24T00:00:00Z",
+      "date_modified": "2026-12-24T00:00:00Z"
+    },
+    {
       "id": "https://zack.md/skills/show-work/SKILL.md",
       "url": "https://zack.md/skills/show-work/SKILL.md",
       "title": "show-work",
       "summary": "Puts finished work on a public project timeline as pictures, designs, or commits, after a privacy check. Use after building something people can see, when asked to show, screenshot, or post work, or to fill in a timeline that looks thin.",
+      "date_published": "2026-12-24T00:00:00Z",
+      "date_modified": "2026-12-24T00:00:00Z"
+    },
+    {
+      "id": "https://zack.md/skills/wide-research/SKILL.md",
+      "url": "https://zack.md/skills/wide-research/SKILL.md",
+      "title": "wide-research",
+      "summary": "Spawn 20 parallel fast research agents to map every practical and academic way people have solved a problem, then synthesize the full solution space. Use when exploring a hard design, architecture, algorithm, or product problem and you want broad coverage before picking an approach.",
       "date_published": "2026-12-24T00:00:00Z",
       "date_modified": "2026-12-24T00:00:00Z"
     },

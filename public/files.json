@@ -123,8 +123,24 @@
     "about": "Instructions an agent can load to do one job well.",
     "files": [
       {
+        "title": "scientific-method",
+        "path": "skills/scientific-method/SKILL.md",
+        "date": "2026-12-24",
+        "updated": "2026-12-24",
+        "labels": [],
+        "backlinks": []
+      },
+      {
         "title": "show-work",
         "path": "skills/show-work/SKILL.md",
+        "date": "2026-12-24",
+        "updated": "2026-12-24",
+        "labels": [],
+        "backlinks": []
+      },
+      {
+        "title": "wide-research",
+        "path": "skills/wide-research/SKILL.md",
         "date": "2026-12-24",
         "updated": "2026-12-24",
         "labels": [],

@@ -1,6 +1,13 @@
 {
   "skills": [
     {
+      "name": "scientific-method",
+      "description": "Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or iterating where \"it didn't work\" is a valid result.",
+      "files": [
+        "SKILL.md"
+      ]
+    },
+    {
       "name": "show-work",
       "description": "Puts finished work on a public project timeline as pictures, designs, or commits, after a privacy check. Use after building something people can see, when asked to show, screenshot, or post work, or to fill in a timeline that looks thin.",
       "files": [
@@ -17,6 +24,13 @@
     {
       "name": "voice-edit",
       "description": "Light copy-editor for raw thoughts, posts, essays, and voice transcripts that keeps a deadpan, spoken-word voice without polish, em dashes, or unwanted restructuring. Use when asked to clean up, tighten, un-AI, or lightly edit drafts, including when the user passes \"sfw\" for boosted or ad-safe posts.",
+      "files": [
+        "SKILL.md"
+      ]
+    },
+    {
+      "name": "wide-research",
+      "description": "Spawn 20 parallel fast research agents to map every practical and academic way people have solved a problem, then synthesize the full solution space. Use when exploring a hard design, architecture, algorithm, or product problem and you want broad coverage before picking an approach.",
       "files": [
         "SKILL.md"
       ]

@@ -28,7 +28,9 @@ Rules for AI agents.
 
 Instructions an agent can load to do one job well.
 
+- [scientific-method](https://zack.md/skills/scientific-method/SKILL.md)
 - [show-work](https://zack.md/skills/show-work/SKILL.md)
+- [wide-research](https://zack.md/skills/wide-research/SKILL.md)
 - [voice-edit](https://zack.md/skills/voice-edit/SKILL.md)
 - [source-breakdown](https://zack.md/skills/source-breakdown/SKILL.md)
 
