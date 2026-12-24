@@ -1,6 +1,10 @@
 // Shared runtime-agnostic constants, types, helpers, and HTML chrome.
 // Uses only `yaml` so both build scripts (`scripts/*.mjs`) and the Worker (`src/*.ts`) can import it.
 import { parse as parseYaml } from "yaml";
+import { esc } from "./esc";
+import type { Lane } from "./timeline";
+
+export { esc };
 
 export type SiteLink = {
   label: string;
@@ -19,6 +23,7 @@ export type SiteConfig = {
   description: string;
   links: SiteLink[];
   building?: SiteProject[];
+  lanes: Lane[];
   hasVoice: boolean;
   hasStats: boolean;
 };
@@ -71,18 +76,6 @@ export type PageOptions = {
   alternateMd?: string;
   extraHead?: string;
 };
-
-const ESC_MAP: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-
-export function esc(s: string): string {
-  return String(s).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
-}
 
 export function isoDate(v: unknown): string {
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? "" : v.toISOString().slice(0, 10);
@@ -163,16 +156,21 @@ export function navBar(crumbs: string, site: SiteConfig, canonical = ""): string
       ? `<a class="logo" href="${esc(l.url)}" rel="me" title="${esc(l.label)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${logo}"/></svg><span class="visually-hidden">${esc(l.label)}</span></a>`
       : `<a href="${esc(l.url)}" rel="me">${esc(l.label)}</a>`;
   });
-  const all = [...internal, ...external];
-  const linksHtml = all.length ? `<span class="links">${all.join("")}</span>` : "";
+  // Every file and the search live in one dialog on the homepage, so elsewhere this goes there and opens it.
+  const files = `<a class="logo" href="/#files" data-files title="Files and search"><svg class="find" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5 14 14"/></svg><span class="visually-hidden">Files and search</span></a>`;
+  const all = [...internal, files, ...external];
+  const linksHtml = `<span class="links">${all.join("")}</span>`;
   return `<nav class="bar" aria-label="Breadcrumb"><span>${crumbs}</span>${linksHtml}</nav>`;
 }
 
-export function searchForm(opts?: { query?: string; folder?: string; host?: string }): string {
+export function searchForm(opts?: { query?: string; folder?: string; host?: string; close?: boolean }): string {
   const valueAttr = opts?.query ? ` value="${esc(opts.query)}"` : "";
   const folderInput = opts?.folder ? `<input type="hidden" name="folder" value="${esc(opts.folder)}">` : "";
   const host = opts?.host ?? "this site";
-  return `<form class="search" action="/search" method="get" role="search" toolname="search_notes" tooldescription="Search notes, agent rules, and skills on ${esc(host)} by keyword and optional folder."><label class="visually-hidden" for="q">Search</label><input id="q" name="q" type="search"${valueAttr} placeholder="Search notes..." autocomplete="off" toolparamdescription="Keywords to search for.">${folderInput}<kbd class="search-kbd" aria-hidden="true">/</kbd></form>`;
+  const hint = opts?.close
+    ? `<button class="search-kbd" type="button" data-close aria-label="Close">esc</button>`
+    : `<kbd class="search-kbd" aria-hidden="true">/</kbd>`;
+  return `<form class="search" action="/search" method="get" role="search" toolname="search_notes" tooldescription="Search notes, agent rules, and skills on ${esc(host)} by keyword and optional folder."><label class="visually-hidden" for="q">Search</label><input id="q" name="q" type="search"${valueAttr} placeholder="Search notes..." autocomplete="off" toolparamdescription="Keywords to search for.">${folderInput}${hint}</form>`;
 }
 
 export function renderPage(opts: PageOptions): string {

@@ -5,8 +5,16 @@
   <subtitle>Zack Novosad&#39;s personal site.</subtitle>
   <link href="https://zack.md/" rel="alternate" type="text/html"/>
   <link href="https://zack.md/feed.xml" rel="self" type="application/atom+xml"/>
-  <updated>2026-12-23T00:00:00Z</updated>
+  <updated>2026-12-24T00:00:00Z</updated>
   <author><name>Zack Novosad</name></author>
+  <entry>
+    <id>https://zack.md/skills/show-work/SKILL.md</id>
+    <title>show-work</title>
+    <link href="https://zack.md/skills/show-work/SKILL.md" rel="alternate"/>
+    <published>2026-12-24T00:00:00Z</published>
+    <updated>2026-12-24T00:00:00Z</updated>
+    <summary>Puts finished work on a public project timeline as pictures, designs, or commits, after a privacy check. Use after building something people can see, when asked to show, screenshot, or post work, or to fill in a timeline that looks thin.</summary>
+  </entry>
   <entry>
     <id>https://zack.md/skills/voice-edit/SKILL.md</id>
     <title>voice-edit</title>

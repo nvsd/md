@@ -4,12 +4,15 @@
 
 @view-transition { navigation: auto; }
 
+@font-face { font-family: Inter; src: url("/fonts/inter.7607354f.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/jetbrains-mono.18be4527.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+
 :root {
   color-scheme: light dark;
   interpolate-size: allow-keywords;
-  --fg: light-dark(#191918, #ececea);
-  --bg: light-dark(#fafaf8, #131313);
-  --mu: light-dark(#666663, #9d9d99);
+  --fg: light-dark(oklch(.12 .0056 258), oklch(.93 .0035 258));
+  --bg: light-dark(oklch(.99 .0014 258), oklch(.18 .007 258));
+  --mu: light-dark(oklch(.44 .0084 258), oklch(.76 .0063 258));
   --add: light-dark(#1a7f37, #3fb950);
   --del: light-dark(#cf222e, #f85149);
   --warn: light-dark(#c2410c, #fb923c);
@@ -17,8 +20,8 @@
   --line: color-mix(in srgb, var(--fg) 11%, transparent);
   --mark: color-mix(in srgb, var(--fg) 16%, transparent);
   --line-strong: color-mix(in srgb, var(--fg) 25%, transparent);
-  --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --text-xs: 0.8125rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -70,6 +73,7 @@ code, kbd, pre, samp { font-family: var(--mono); font-size: .875em; }
   & .links { display: flex; align-items: center; gap: 20px; flex: none; }
   & .logo { display: inline-flex; align-items: center; padding: 12px 2px; }
   & .logo svg { width: 15px; height: 15px; fill: currentColor; }
+  & .logo .find { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 }
 
 main {
@@ -199,7 +203,7 @@ main {
 @media (prefers-reduced-motion: reduce) {
   @view-transition { navigation: none; }
   .note h1 { view-transition-name: none; }
-  .arr, .tw, .folder::details-content, .file, .result, .peek, .deck > .card { transition: none; }
+  .arr, .tw, :is(.folder, .bd)::details-content, .file, .result, .peek, .deck > .card { transition: none; }
   .deck > .card.shake { animation: none; }
 }
 
@@ -207,6 +211,8 @@ main {
 
 @container (max-width: 560px) {
   .bar { height: 52px; }
+  /* The path needs the room, and it leads back to the homepage, where the files are. */
+  body:not(:has(.tl)) > .bar [data-files] { display: none; }
   main { --date: 50px; --num: 44px; --gap: 10px; --indent: 16px; --row: 6px; padding-top: 12px; padding-bottom: 64px; }
   .intro { grid-template-columns: auto 1fr; column-gap: 14px; align-items: center; margin-bottom: 44px; }
   .avatar { width: 52px; height: 52px; }
@@ -214,8 +220,6 @@ main {
   /* The stats line is wrapped in a link, so the link is what has to span the grid. */
   :is(.stats-link, .stats, .building) { grid-column: 1 / -1; }
   .who-head { flex-direction: column; align-items: flex-start; gap: 2px; }
-  .lately-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
-  .lately-meta .lm-date { display: none; }
   .bar { & .links { gap: 16px; } & .links [aria-current] { display: none; } }
   .stats-link, .intro > .stats { margin-top: 16px; }
   .building { margin-top: 6px; }
@@ -484,7 +488,7 @@ main.page { font-size: var(--text-sm); }
 .result-snippet mark { background: var(--mark); color: var(--fg); border-radius: 2px; padding: 0 2px; }
 .search-empty { font: var(--text-sm)/1.55 var(--sans); color: var(--mu); margin-top: 12px; }
 
-/* ---------- live presence, shipped lately, charts, and voice checker ---------- */
+/* ---------- live presence and charts ---------- */
 
 .who-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
 .presence { display: inline-flex; align-items: center; gap: 6px; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
@@ -494,15 +498,6 @@ main.page { font-size: var(--text-sm); }
 .stats-link { display: inline-block; border-radius: var(--r-sm); }
 .stats-link:hover .stats { color: var(--fg); }
 .bnote { font-weight: 400; color: var(--mu); margin-left: 4px; }
-
-.lately { margin: -32px 0 32px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.lately-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; font: .75rem/1rem var(--mono); color: var(--mu); }
-.lately-head a:hover { color: var(--fg); }
-.lately-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
-.lately-item { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: var(--text-sm); }
-.lately-item a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lately-item a:hover { text-decoration: underline; text-underline-offset: .25em; }
-.lately-meta { flex: none; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
 
 
 /* Stats charts: a strip of weeks shaded by commits, then small charts of different kinds, two to a row. */
@@ -584,6 +579,230 @@ g:hover > :is(.ch-up, .ch-down) { opacity: .6; }
 .peek-text { color: var(--mu); text-wrap: pretty; }
 .peek-text:empty { display: none; }
 
+/* ---------- the homepage: a timeline with one line per project ---------- */
+
+body:has(.tl) { display: flex; flex-direction: column; min-height: 100dvh; }
+body:has(.tl) > .bar { position: relative; z-index: 1; width: 100%; & .links > a, & .here { background: var(--bg); } }
+html:has(dialog[open]) { overflow: hidden; }
+
+.tl {
+  /* --lw is the room each line gets, --gut the column for days and times, and --nx where dots sit in the
+     --lc wide column of lines. --iy and --cy are how far down a session's and a commit's dot is. */
+  --lw: 16px; --gut: 176px; --nx: 104px; --lc: 124px; --r: 12px; --iy: 21px; --cy: 14px; --my: 18px; --sp: 18px; --ns: 1; --band: 128px;
+  flex: 1; display: flex; flex-direction: column; width: 100%; max-width: none; padding: 0;
+  font-size: var(--text-sm); line-height: 1.25rem;
+}
+.tl-in {
+  flex: 1; display: flex; flex-direction: column; position: relative;
+  width: 100%; max-width: 952px; margin-inline: auto; padding: 40px 24px 0;
+}
+.tl .m { font: .78125rem/1.25rem var(--mono); color: var(--mu); }
+.tl a { transition: color .12s ease; }
+.tl .tp { display: none; }
+
+/* A project's color is lifted a little in the dark, and its line is a step softer than its dots. */
+.k0 { --i: 0; --n: var(--p0); } .k1 { --i: 1; --n: var(--p1); } .k2 { --i: 2; --n: var(--p2); } .k3 { --i: 3; --n: var(--p3); }
+.k4 { --i: 4; --n: var(--p4); } .k5 { --i: 5; --n: var(--p5); } .k6 { --i: 6; --n: var(--p6); } .k7 { --i: 7; --n: var(--p7); }
+.tl-in {
+  --soft: 80%;
+  --l0: color-mix(in oklab, light-dark(var(--p0), color-mix(in oklab, var(--p0), white 28%)) var(--soft), var(--bg));
+  --l1: color-mix(in oklab, light-dark(var(--p1), color-mix(in oklab, var(--p1), white 28%)) var(--soft), var(--bg));
+  --l2: color-mix(in oklab, light-dark(var(--p2), color-mix(in oklab, var(--p2), white 28%)) var(--soft), var(--bg));
+  --l3: color-mix(in oklab, light-dark(var(--p3), color-mix(in oklab, var(--p3), white 28%)) var(--soft), var(--bg));
+  --l4: color-mix(in oklab, light-dark(var(--p4), color-mix(in oklab, var(--p4), white 28%)) var(--soft), var(--bg));
+  --l5: color-mix(in oklab, light-dark(var(--p5), color-mix(in oklab, var(--p5), white 28%)) var(--soft), var(--bg));
+  --l6: color-mix(in oklab, light-dark(var(--p6), color-mix(in oklab, var(--p6), white 28%)) var(--soft), var(--bg));
+  --l7: color-mix(in oklab, light-dark(var(--p7), color-mix(in oklab, var(--p7), white 28%)) var(--soft), var(--bg));
+}
+:is(.ln, .flt, .pics) [class*="k"], .tie {
+  --dot: light-dark(var(--n), color-mix(in oklab, var(--n), white 28%));
+  --c: color-mix(in oklab, var(--dot) 80%, var(--bg));
+  --x: calc(var(--lw) * (var(--i) + .5));
+}
+
+/* The header. --p goes from 0 to 1 over the first --d of scrolling (client/timeline.ts), and everything in it
+   moves from its place at the top of the page to its place in the bar. From --at on it all fits, and the glass comes in. */
+.hd {
+  --d: 100px; --at: .92; --gb: 76px; --gx: -12px; --ix: 0px; --ay: 24px; --is: .389; --hx: -262px; --hy: 19.6px;
+  --p: 0; --up: calc(var(--d) * var(--p) * -1);
+  position: sticky; top: 12px; z-index: 3; height: 156px; pointer-events: none;
+  & :is(button, a) { pointer-events: auto; }
+  &:not(:has(.wb:not([hidden]))) { --gb: 52px; --ay: 12px; --hy: 7.6px; }
+}
+.gl {
+  position: absolute; top: 0; left: var(--gx); right: var(--gx); height: var(--gb); border-radius: 16.8px;
+  background: light-dark(oklch(.99 .0014 258 / .62), oklch(.23 .007 258 / .6));
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 8px 24px oklch(0 0 0 / .08), inset 0 1px 0 light-dark(oklch(1 0 0 / .7), oklch(1 0 0 / .1)), 0 0 0 1px var(--line);
+  opacity: 0; transition: opacity .16s ease-out;
+}
+.hd[data-bar] .gl { opacity: 1; }
+.me {
+  position: relative; display: grid; grid-template-columns: 72px 1fr; column-gap: calc(var(--gut) + var(--lc) - 72px);
+  align-items: center; min-height: 72px; margin-bottom: 36px;
+  & picture { grid-row: 1 / span 2; }
+  & .avatar { transform-origin: 0 0; translate: calc(var(--ix) * var(--p)) calc(var(--ay) * var(--p)); scale: calc(1 - (1 - var(--is)) * var(--p)); }
+  & h1 {
+    font: 600 1.5rem/1.875rem var(--sans); letter-spacing: -.02em; white-space: nowrap;
+    transform-origin: 0 0; translate: calc(var(--hx) * var(--p)) calc(var(--hy) * var(--p)); scale: calc(1 - .375 * var(--p));
+    text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 4px var(--bg), 0 0 6px var(--bg);
+  }
+  & .stats-link { grid-column: 2; align-self: start; justify-self: start; margin-top: 4px; }
+  & :is(.presence, .stats-link) { opacity: calc(1 - var(--p) * 5); translate: 0 var(--up); }
+}
+.hd[data-bar] { & h1 { text-shadow: none; } & .stats-link { visibility: hidden; } }
+.nm { align-self: end; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.flt {
+  position: relative; display: flex; flex-wrap: wrap; gap: 0 18px; margin: 0; padding-left: calc(var(--gut) + var(--lc));
+  font: .8125rem/1.25rem var(--sans); translate: 0 var(--up);
+  & button {
+    display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 0; padding: 0; border: 0; background: none;
+    font: inherit; color: var(--fg); white-space: nowrap; cursor: pointer; transition: opacity .12s ease-out;
+  }
+  &:has([aria-pressed="true"]) button:not([aria-pressed="true"], :hover) { opacity: .45; }
+  /* A short line that ends in a dot, like the ones below. */
+  & i {
+    width: 18px; height: 8px; background: var(--dot);
+    mask: linear-gradient(#000 0 0) 0 50% / calc(100% - 4px) 2px no-repeat, radial-gradient(circle, #000 3.5px, #0000 4px) 100% 50% / 8px 8px no-repeat;
+  }
+  &.swipe { display: none; }
+}
+/* The week's totals start under the header, in place of the first week's own, and slide up into the bar. */
+.wb {
+  position: absolute; top: 156px; left: calc(var(--gut) + var(--lc)); display: flex; gap: 0 16px; padding-block: 12px; white-space: nowrap;
+  translate: 0 calc(var(--up) - 28px * var(--p));
+  &[hidden] { display: none; }
+}
+:is(.wb, .wk) b { font-weight: 500; color: var(--fg); }
+.wk { display: grid; grid-template-columns: var(--gut) var(--lc) minmax(0, 1fr); & p { display: flex; flex-wrap: wrap; gap: 0 16px; padding-block: 12px; } }
+.wk[data-w="0"] p { visibility: hidden; }
+.foot { flex: 1; & p { padding-bottom: 96px; } & a { color: var(--fg); } & a:hover { text-decoration: underline; text-underline-offset: .25em; } }
+
+/* Days, and under each a list of rows: the time, the lines, and what happened. */
+.days { position: relative; flex: 1; display: flex; flex-direction: column; & > p { padding: 24px 0 96px; } }
+.day { display: grid; grid-template-columns: var(--gut) minmax(0, 1fr); }
+.day h2 {
+  position: sticky; top: 96px; z-index: 1; align-self: start; margin-bottom: var(--band); padding-top: 10px;
+  font: 500 var(--text-sm)/1.375rem var(--sans);
+  & :is(.dt, .m) { display: block; }
+  & .ln { display: none; }
+}
+.row { --y: var(--iy); position: relative; display: grid; grid-template-columns: var(--lc) minmax(0, 1fr); & > .tm { position: absolute; right: calc(100% + 12px); top: calc(var(--y) - 10px); white-space: nowrap; } }
+.row.commit:not(:first-child) { --y: var(--cy); }
+.row.end { --y: var(--my); padding-bottom: var(--band); & > span:first-child { display: none; } }
+.cell { position: relative; min-width: 0; min-height: 4px; padding-bottom: var(--sp); }
+.end .cell { padding-bottom: 0; }
+
+/* Lines. Each piece is a plain box: straight runs (sg), a branch's bend (bn) and its run to the dot (br),
+   and gaps where one passes over another (hv) or under it (hh, then the crossing line again, xx). */
+.ln { position: relative; display: block; align-self: stretch; & i { position: absolute; display: block; } }
+.head { position: relative; }
+.rails { position: absolute; top: -400px; bottom: 0; left: var(--gut); pointer-events: none; }
+.sg { left: calc(var(--x) - 1px); top: 0; bottom: 0; width: 2px; background: var(--c); }
+.bn {
+  left: calc(var(--x) - 1px); width: calc(var(--r) + 1px); height: calc(var(--r) + 1px); border: 0 solid var(--c); border-left-width: 2px;
+  &.dn { top: calc(var(--y) - 1px); border-top-width: 2px; border-top-left-radius: var(--r); }
+  &.up { top: calc(var(--y) - var(--r)); border-bottom-width: 2px; border-bottom-left-radius: var(--r); }
+}
+.br { left: calc(var(--x) + var(--r)); top: calc(var(--y) - 1px); width: calc(var(--nx) - var(--x) - var(--r)); height: 2px; background: var(--c); }
+.hv { left: calc(var(--x) - 2px); top: calc(var(--y) - 4px); width: 4px; height: 8px; background: var(--bg); }
+.hh { left: calc(var(--x) - 4px); top: calc(var(--y) - 2px); width: 8px; height: 4px; background: var(--bg); }
+.xx { left: calc(var(--x) - 1px); top: calc(var(--y) - 4px); width: 2px; height: 8px; background: var(--c); }
+.nd {
+  left: var(--nx); top: var(--y); width: var(--s, 8px); height: var(--s, 8px); border-radius: 50%; background: var(--dot);
+  transform: translate(-50%, -50%) scale(var(--ns));
+  &.sq { border-radius: 2px; }
+  &.hl { left: var(--x); background: var(--bg); border: 2px solid var(--dot); }
+}
+.band { position: absolute; left: 0; bottom: 0; width: calc(var(--lw) * var(--lanes)); height: var(--band); overflow: visible; pointer-events: none; }
+:is(.band, .loop) path { vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+
+/* What happened: a session that opens, a commit, or pictures. */
+.bd { margin-left: -12px; border-radius: var(--r-lg); &:hover { background: var(--tint); } & > :is(summary, p) { padding-inline: 12px; } & > p:last-child { padding-bottom: 10px; } }
+.bd > summary { padding-block: 10px; list-style: none; cursor: pointer; border-radius: var(--r-lg); &::-webkit-details-marker { display: none; } }
+.bd[open] > summary { padding-bottom: 6px; }
+.bd::details-content { height: 0; overflow: clip; transition: height .2s var(--ease), content-visibility .2s allow-discrete; }
+.bd[open]::details-content { height: auto; }
+.tt { display: block; font: 500 .9375rem/1.375rem var(--sans); letter-spacing: -.011em; text-wrap: pretty; }
+.mt { display: block; & b { font-weight: 500; color: var(--fg); } }
+.sm { max-width: calc(62ch + 24px); font-size: var(--text-sm); line-height: 1.375rem; text-wrap: pretty; }
+.tg { margin-top: 4px; & a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: .3em; } }
+.co { display: flex; gap: 12px; padding: 4px 12px; margin-left: -12px; border-radius: var(--r-lg); &:hover { background: var(--tint); } & > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); } }
+.row.commit:first-child .co { padding-top: 11px; }
+.mo { display: block; margin: 0; padding: 8px 0 4px; border: 0; background: none; text-align: left; cursor: pointer; transition: color .12s ease; &:hover { color: var(--fg); } }
+.pics { padding: 10px 0 26px; }
+.pg {
+  position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4.636%; margin-top: 18px; max-width: 640px;
+  & a { display: block; aspect-ratio: 8 / 5; border-radius: var(--r-lg); overflow: hidden; outline: 1px solid var(--line); cursor: zoom-in; }
+  & img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+}
+.loop { position: absolute; top: 0; left: 0; width: 100%; overflow: visible; pointer-events: none; }
+.tie { position: absolute; left: -21px; top: var(--iy); bottom: calc(16px + var(--sp)); width: 32px; border: solid var(--c); border-width: 0 0 2px 2px; border-bottom-left-radius: 14px; }
+
+/* Files and search, and a picture at full size. */
+.files-dialog {
+  width: min(680px, calc(100% - 48px)); max-height: calc(100dvh - 96px); margin: 72px auto auto; padding: 0; border: 0; border-radius: 14.7px;
+  background: light-dark(var(--bg), oklch(.23 .007 258)); color: var(--fg); overflow: auto; overscroll-behavior: contain;
+  box-shadow: 0 16px 48px light-dark(oklch(0 0 0 / .12), oklch(0 0 0 / .5)), 0 0 0 1px var(--line);
+  /* Without the script, the link to #files still shows it. */
+  &:target { display: block; position: absolute; inset: 0; z-index: 4; }
+  & .search { position: sticky; top: 0; z-index: 1; margin: 0; background: inherit; border-bottom: 1px solid var(--line); }
+  & .search input[type="search"] { padding: 14px 64px 14px 20px; border: 0; background: none; font: 1rem/1.5rem var(--sans); &::-webkit-search-cancel-button { display: none; } }
+  & .search-kbd { right: 16px; padding: 4px 8px; border: 0; background: var(--line); pointer-events: auto; cursor: pointer; opacity: 1 !important; &:hover { color: var(--fg); } }
+  & .listing { padding: 14px var(--pad) 16px; }
+  & .live-results { margin: 0; padding: 4px var(--pad) 12px; & .results { border-top: 0; } }
+  & .search-empty { margin: 12px 0; }
+  & .live-results:not([hidden]) + .listing { display: none; }
+}
+:is(.files-dialog, .zoom)::backdrop { background: light-dark(oklch(0 0 0 / .24), oklch(0 0 0 / .5)); }
+.zoom {
+  max-width: none; max-height: none; margin: auto; padding: 24px; border: 0; background: none;
+  & button { display: block; padding: 0; border: 0; background: none; cursor: zoom-out; }
+  & img { display: block; max-width: min(1100px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); border-radius: 12.6px; box-shadow: 0 16px 48px oklch(0 0 0 / .3); }
+}
+
+@container (max-width: 640px) {
+  body:has(.tl) > .bar { & .links { gap: 14px; } & .sep { display: none; } }
+  .tl { --lw: 9px; --ns: .8; --gut: 0px; --nx: 61px; --lc: 76px; --r: 7px; --iy: 20px; --cy: 19px; --my: 19px; --sp: 14px; }
+  .tl-in { padding: 12px 20px 0; }
+  .tl .tp { display: inline; }
+  .tl .ap, .row > .tm { display: none; }
+  .hd {
+    height: 234px; --d: 146px; --at: .6; --gb: 102px; --gx: -8px; --ix: -72px; --ay: 10px; --is: .538; --hx: -100px; --hy: 13.6px;
+    &:not(:has(.wb:not([hidden]))) { --gb: 80px; --ay: 10px; --hy: 13.6px; }
+  }
+  .me {
+    grid-template-columns: 52px 1fr; column-gap: 14px; margin-bottom: 20px; padding-left: var(--lc);
+    & picture { grid-row: 1; } & .nm { align-self: center; }
+    & .stats-link { grid-column: 1 / -1; margin-top: 14px; }
+    & .stats { font-size: .8125rem; gap: 0 12px; }
+  }
+  .flt { & button { min-height: 40px; gap: 5px; } & i { width: 12px; } }
+  .flt.all { gap: 0 9px; opacity: calc((.58 - var(--p)) / .28); }
+  .hd[data-bar] .flt.all { visibility: hidden; }
+  .flt.swipe {
+    display: flex; flex-wrap: nowrap; gap: 0 16px; position: absolute; top: 38px; left: -8px; right: -8px; padding: 0 24px 0 12px; translate: none;
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; mask: linear-gradient(90deg, #000 calc(100% - 32px), transparent);
+    visibility: hidden; opacity: 0; transition: opacity .16s ease-out;
+  }
+  .wb {
+    top: 74px; left: 4px; right: 4px; justify-content: space-between; gap: 0 6px; padding: 0; translate: none; visibility: hidden; opacity: 0; transition: opacity .16s ease-out;
+    .tl &.m { font-size: .71875rem; letter-spacing: -.02em; }
+    & .pr { display: none; }
+  }
+  .hd[data-bar] :is(.flt.swipe, .wb) { visibility: visible; opacity: 1; }
+  .wk p { gap: 0 10px; } .wk[data-w="0"] p { visibility: visible; }
+  .day { display: block; }
+  .day h2 { position: static; display: grid; grid-template-columns: var(--lc) auto 1fr; margin: 0; padding: 0; & .ln { display: block; } & .dt { padding: 14px 10px 4px 0; } & .m { padding-top: 15px; } }
+  .bd { margin-left: -8px; & > :is(summary, p) { padding-inline: 8px; } & > summary { padding-block: 9px; } }
+  .tl :is(.mt, .mo, .tg) { font-size: .75rem; letter-spacing: -.02em; }
+  .co { padding: 9px 8px; margin-left: -8px; } .row.commit:first-child .co { padding-top: 10px; }
+  .mo { padding-top: 9px; }
+  .tie { left: -16px; width: 24px; bottom: calc(21px + var(--sp)); border-bottom-left-radius: 9px; }
+  .band .halo { stroke-width: 4; }
+  .files-dialog { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; }
+}
+
 /* ---------- accessibility ---------- */
 
 @media (prefers-contrast: more) {
@@ -597,6 +816,7 @@ g:hover > :is(.ch-up, .ch-down) { opacity: .6; }
 @media (forced-colors: active) {
   :root { --line: CanvasText; --line-strong: CanvasText; }
   :is(a, summary, button, input):focus-visible { outline: 2px solid Highlight; }
+  .ln i, .flt i { forced-color-adjust: none; }
   .card, .prose pre, .search input[type="search"], .search button { border-color: CanvasText; }
 }
 
@@ -610,7 +830,7 @@ g:hover > :is(.ch-up, .ch-down) { opacity: .6; }
 @media print {
   :root { color-scheme: light; --fg: #111; --bg: #fff; --mu: #555; --line: #ddd; --tint: #f5f5f5; }
   main { max-width: none; padding: 0; }
-  .bar, .raw, .search, .skip, body:has(.note)::before { display: none !important; }
+  .bar, .raw, .search, .skip, .gl, .flt, body:has(.note)::before { display: none !important; }
   a[href^="http"]::after { content: " (" attr(href) ")"; font: .8em var(--mono); color: var(--mu); word-break: break-all; }
   h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
   pre, table, blockquote, img { break-inside: avoid; page-break-inside: avoid; }

@@ -1,6 +1,7 @@
 // Builds the site's pages from the files themselves:
-//   - public/index.html, the homepage: the header, then every folder as a row
-//     that opens and closes, with its 5 newest files and "show more"
+//   - public/index.html, the homepage: the header, an empty timeline the Worker
+//     fills in, and a dialog with the search and every folder as a row that
+//     opens and closes, with its 5 newest files and "show more"
 //   - public/<folder>/index.html for every folder, listing everything in it
 //   - public/labels/<label>/index.html for every label in use, so a label on a
 //     note links to everything else that carries it
@@ -28,7 +29,7 @@ import { esc, isoDate, splitFrontMatter, crumbUp, crumbHere, searchForm, renderP
 const root = new URL("..", import.meta.url).pathname;
 const pub = join(root, "public");
 const NEWEST = 5;
-const RESERVED_DIRS = new Set(["labels", "img", "js", ".well-known", "skills"]);
+const RESERVED_DIRS = new Set(["labels", "img", "js", "css", "fonts", "timeline", ".well-known", "skills"]);
 
 const rfc3339 = (d) => (!d ? "" : /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T00:00:00Z` : d);
 const n = (x) => x.toLocaleString("en-US");
@@ -61,6 +62,11 @@ const siteBuilding = Array.isArray(siteMeta.building)
 			swatches: Array.isArray(b.swatches) ? b.swatches.map(String) : [],
 		}))
 	: [];
+const siteLanes = Array.isArray(siteMeta.lanes)
+	? siteMeta.lanes
+		.filter((l) => l && typeof l === "object" && l.name && l.color)
+		.map((l) => ({ name: String(l.name), color: String(l.color), ...(l.repo ? { repo: String(l.repo) } : {}) }))
+	: [];
 const siteAvatar = siteMeta.avatar ?? null;
 const hasVoice = existsSync(join(pub, "agents/voice.md"));
 const hasStats = existsSync(join(pub, "stats.json"));
@@ -72,6 +78,7 @@ const SITE = {
 	description: siteDescription,
 	links: siteLinks,
 	building: siteBuilding.map(({ name, url }) => ({ name, url })),
+	lanes: siteLanes,
 	hasVoice,
 	hasStats,
 };
@@ -228,6 +235,35 @@ for (const f of folders) {
 	f.updated = latestDate(f.items);
 }
 
+// ---------- pictures on the timeline ----------
+
+// public/timeline/<date>-<slug>.md: a title, the project, when it was made, and one or two pictures.
+const imageSize = async (src) => {
+	const file = join(pub, src);
+	if (!src.startsWith("/img/") || !existsSync(file)) throw new Error(`timeline picture not found: ${src}`);
+	const { width, height } = await new Bun.Image(file).metadata();
+	return { width, height };
+};
+const timelineDir = join(pub, "timeline");
+const SHOTS = existsSync(timelineDir)
+	? await Promise.all(readdirSync(timelineDir).filter((f) => f.endsWith(".md")).sort().map(async (f) => {
+		const { meta } = splitFrontMatter(readFileSync(join(timelineDir, f), "utf8"));
+		const at = new Date(meta.at ?? "");
+		if (!meta.title || Number.isNaN(at.getTime())) throw new Error(`timeline/${f}: needs a title and a time (at)`);
+		if (!siteLanes.some((l) => l.name === meta.project)) throw new Error(`timeline/${f}: "${meta.project}" isn't a line in site.md`);
+		const images = Array.isArray(meta.images) ? meta.images : [];
+		if (images.length < 1 || images.length > 2 || images.some((g) => !g?.src || !g?.alt)) throw new Error(`timeline/${f}: needs one or two images, each with src and alt`);
+		return {
+			title: String(meta.title), project: String(meta.project), at: at.toISOString(),
+			images: await Promise.all(images.map(async (g) => {
+				const size = await imageSize(String(g.src));
+				if (g.dark) await imageSize(String(g.dark));
+				return { src: String(g.src), ...(g.dark ? { dark: String(g.dark) } : {}), ...size, alt: String(g.alt) };
+			})),
+		};
+	}))
+	: [];
+
 // ---------- client & CSS bundles and src/site.gen.ts ----------
 
 // Lossless CSS minifier that preserves modern CSS (light-dark(), @view-transition, @starting-style, nesting, calc(), data URIs).
@@ -264,12 +300,13 @@ async function buildJs(name, define) {
 	await Bun.write(join(jsDir, file), text);
 	return `/js/${file}`;
 }
-const [PEEK, REVIEW, WEBMCP, SEARCH] = await Promise.all([buildJs("peek"), buildJs("review"), buildJs("webmcp"), buildJs("search")]);
+const [PEEK, REVIEW, WEBMCP, SEARCH, TIMELINE] = await Promise.all([buildJs("peek"), buildJs("review"), buildJs("webmcp"), buildJs("search"), buildJs("timeline", { __LANES__: JSON.stringify(siteLanes) })]);
 const SCRIPT = await buildJs("site", {
 	__PEEK__: JSON.stringify(PEEK),
 	__REVIEW__: JSON.stringify(REVIEW),
 	__WEBMCP__: JSON.stringify(WEBMCP),
 	__SEARCH__: JSON.stringify(SEARCH),
+	__TIMELINE__: JSON.stringify(TIMELINE),
 });
 
 // The stylesheet, minified and named by its content so browsers cache it forever.
@@ -284,9 +321,11 @@ writeFileSync(
 	join(root, "src/site.gen.ts"),
 	`// Written by \`bun run index\`: what every page links, so the Worker's pages match the built ones.
 import type { SiteConfig } from "./shared";
+import type { Shot } from "./timeline";
 export const SCRIPT = ${JSON.stringify(SCRIPT)};
 export const STYLE = ${JSON.stringify(STYLE)};
 export const SITE: SiteConfig = ${JSON.stringify(SITE, null, 2)};
+export const SHOTS: Shot[] = ${JSON.stringify(SHOTS, null, 2)};
 `,
 );
 
@@ -397,6 +436,14 @@ const fileTable = (items) => `${COLS}<ul class="files flat">${items.map(fileRow)
 
 // ---------- homepage ----------
 
+// The header turns into a bar as you scroll. A phone's bar gets its own row of projects, since the
+// first set wraps onto more lines than the bar has room for.
+const lineButtons = siteLanes.map((l, i) => `<button name="project" value="${esc(l.name)}" aria-pressed="false" data-lane="${i}"><i class="k${i}"></i>${esc(l.name)}</button>`).join("");
+const lineForm = (cls) => `<form class="flt ${cls}" action="/build-log" aria-label="Show one project">${lineButtons}</form>`;
+const HOME_HEAD = `<div class="hd"><span class="gl" aria-hidden="true"></span><header class="me">${avatarHtml}<div class="nm"><h1>${esc(SITE.name)}</h1><span class="presence" data-presence="short"></span></div>${statsLine}</header>${lineForm("all")}${lineForm("swipe")}<p class="wb m" data-week hidden></p></div>`;
+const laneVars = siteLanes.map((l, i) => `--p${i}:${l.color}`).join(";");
+const FILES_DIALOG = `<dialog class="files-dialog" id="files" aria-label="Files and search">${searchForm({ host: SITE.host, close: true })}<div class="listing">${COLS}<div class="tree">${folders.map(folderRow).join("")}</div></div></dialog>`;
+
 function resolveOgImage(avatar) {
 	if (!avatar) return null;
 	let src = "";
@@ -455,7 +502,8 @@ writeFileSync(join(pub, "index.html"), renderPage({
 	script: SCRIPT,
 	style: STYLE,
 	extraHead: OG,
-	body: `${INTRO}<div data-lately></div>${SEARCH_FORM}${COLS}<div class="tree">${folders.map(folderRow).join("")}</div>`,
+	mainClass: "tl",
+	body: `<div class="tl-in" style="${esc(laneVars)};--lanes:${siteLanes.length}">${HOME_HEAD}<div class="days" data-timeline><p class="m"><a href="/build-log">build-log</a></p></div></div>${FILES_DIALOG}`,
 }));
 
 // ---------- folders ----------

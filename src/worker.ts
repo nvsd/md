@@ -2,6 +2,7 @@
 //   /mcp            stateless remote MCP server (JSON-RPC 2.0 over HTTP)
 //   /search         zero-JS keyword search (HTML, Markdown, or JSON)
 //   /feed.xml       Atom feed for readers, HTML preview for browsers
+//   /api/timeline   the homepage timeline as JSON, for filtering without a reload
 //   /api/stats/*    live GitHub stats ledger (summary, cursor, ingest, webhook)
 //   /api/admin/*    bearer-authenticated admin endpoints for local MCP
 //   /review         pending session cards from the private worklog repo, with
@@ -27,12 +28,13 @@ import {
   acceptQuality, CONTENT_SIGNAL, crumbHere, crumbUp, esc, estimateTokens,
   type ListedFile, type ListedFolder, normFolder, renderPage, searchForm, SEP, splitFrontMatter, tokenize,
 } from "./shared";
-import { SCRIPT, SITE, STYLE } from "./site.gen";
+import { SCRIPT, SHOTS, SITE, STYLE } from "./site.gen";
 import {
   Stats, type DirectCommitRecord, type IngestBatch, type PresenceState,
   type PrRecord, type StatsDashboard, type StatsSummary,
 } from "./stats";
 import { isTerminalClient, renderTerminalIndex } from "./terminal";
+import { buildTimeline, type Commit, firstOpen, type Timeline, timelineHtml, weekHtml } from "./timeline";
 
 export { Stats };
 
@@ -310,7 +312,7 @@ async function presenceApi(req: Request, env: Env, ctx: ExecutionContext): Promi
   return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
 }
 
-function presenceHtml(p?: PresenceState): string {
+function presenceHtml(p?: PresenceState, short = false): string {
   if (!p) return "";
   if (p.online) {
     const label = p.activity ? `Online · ${p.activity}` : p.lastLanguage ? `Online · ${p.lastLanguage}` : "Online now";
@@ -318,7 +320,7 @@ function presenceHtml(p?: PresenceState): string {
   }
   const ago = relativeTime(p.lastShippedAt);
   if (!ago) return "";
-  return `<span class="pulse" aria-hidden="true"></span>Shipped ${esc(ago)}${p.lastLanguage ? ` · ${esc(p.lastLanguage)}` : ""}`;
+  return `<span class="pulse" aria-hidden="true"></span>Shipped ${esc(ago)}${p.lastLanguage && !short ? ` · ${esc(p.lastLanguage)}` : ""}`;
 }
 
 function liveStatsHtml(s?: StatsSummary): string {
@@ -327,26 +329,88 @@ function liveStatsHtml(s?: StatsSummary): string {
   return `<li><b>${fmt(s.totals.commits)}</b> commits</li><li><b>${fmt(s.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add" title="lines added">+${fmt(s.totals.additions)}</span> <span class="del" title="lines removed">−${fmt(s.totals.deletions)}</span></li>`;
 }
 
-function latelyHtml(cards: Card[]): string {
-  const recent = cards.slice(0, 3);
-  if (!recent.length) return "";
-  const rows = recent.map((c) => {
-    const tag = c.project || c.domain || c.kind;
-    const href = c.project ? `/build-log?project=${encodeURIComponent(c.project)}` : "/build-log";
-    return `<li class="lately-item"><a href="${esc(href)}">${esc(c.title)}</a><span class="lately-meta">${esc(tag)}<span class="lm-date"> · ${esc(c.date)}</span></span></li>`;
-  }).join("");
-  return `<section class="lately" aria-label="Shipped lately"><div class="lately-head"><span>Shipped lately</span><a href="/build-log">all ${cards.length} →</a></div><ul class="lately-list">${rows}</ul></section>`;
+// ---------- the homepage timeline ----------
+
+const COMMITS_KEY = "commits_v1";
+const COMMITS_TTL_MS = 600_000;
+type CommitsBlob = { at: number; commits: Commit[] };
+let commitsCache: CommitsBlob | undefined;
+let commitsInflight: Promise<Commit[]> | undefined;
+
+type GitHubCommit = {
+  sha: string; parents: unknown[]; author: { type?: string } | null;
+  commit: { message: string; committer: { date: string } };
+};
+const COMMIT_PAGES = 2;
+
+// The newest commits people and agents made on a public repository named in site.md, without merges or bots.
+async function repoCommits(env: Env, repo: string): Promise<Commit[]> {
+  const page = async (n: number): Promise<GitHubCommit[]> => {
+    const res = await fetch(`${env.GITHUB_API ?? "https://api.github.com"}/repos/${repo}/commits?per_page=100&page=${n}`, {
+      headers: {
+        accept: "application/vnd.github+json", "user-agent": `${SITE.host}-timeline`, "x-github-api-version": "2022-11-28",
+        ...(env.GITHUB_TOKEN ? { authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}),
+      },
+    });
+    if (!res.ok) throw new Error(`GitHub commits for ${repo}: ${res.status}`);
+    return res.json();
+  };
+  const list = (await Promise.all(Array.from({ length: COMMIT_PAGES }, (_, i) => page(i + 1)))).flat();
+  return list
+    .filter((c) => c.parents.length < 2 && c.author?.type !== "Bot")
+    .map((c) => ({ sha: c.sha, repo, at: c.commit.committer.date, title: c.commit.message.split("\n")[0].replace(/ \(#\d+\)$/, "") }));
 }
 
-// Static pages carry empty <span data-visits="path"> cells, plus live slots on /.
+function syncCommits(env: Env): Promise<Commit[]> {
+  commitsInflight ??= (async () => {
+    const known = commitsCache?.commits ?? [];
+    const repos = SITE.lanes.flatMap((l) => (l.repo ? [l.repo] : []));
+    // A repository that can't be read keeps the commits it already had.
+    const lists = await Promise.all(repos.map((repo) => repoCommits(env, repo).catch((err) => {
+      console.error("commits", err);
+      return known.filter((c) => c.repo === repo);
+    })));
+    commitsCache = { at: Date.now(), commits: lists.flat() };
+    if (hasWork(env)) await env.WORK.put(COMMITS_KEY, JSON.stringify(commitsCache)).catch(() => {});
+    return commitsCache.commits;
+  })().finally(() => { commitsInflight = undefined; });
+  return commitsInflight;
+}
+
+async function publicCommits(env: Env, ctx: ExecutionContext): Promise<Commit[]> {
+  if (!commitsCache && hasWork(env)) {
+    commitsCache = (await env.WORK.get<CommitsBlob>(COMMITS_KEY, "json").catch(() => null)) ?? undefined;
+  }
+  if (!commitsCache) return syncCommits(env);
+  if (Date.now() - commitsCache.at > COMMITS_TTL_MS) ctx.waitUntil(syncCommits(env));
+  return commitsCache.commits;
+}
+
+async function loadTimeline(env: Env, ctx: ExecutionContext, origin: string): Promise<Timeline> {
+  const [sessions, commits, dash] = await Promise.all([
+    publicCards(env, ctx),
+    publicCommits(env, ctx),
+    SITE.hasStats ? loadDashboard(env, ctx, origin) : undefined,
+  ]);
+  return buildTimeline({ lanes: SITE.lanes, sessions, commits, shots: SHOTS, weeks: dash?.weekly ?? [], now: Date.now() });
+}
+
+async function timelineResponse(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  const res = Response.json(await loadTimeline(env, ctx, url.origin), {
+    headers: { "cache-control": "public, max-age=30, stale-while-revalidate=120", "content-signal": CONTENT_SIGNAL, "x-content-type-options": "nosniff" },
+  });
+  return req.method === "HEAD" ? new Response(null, res) : res;
+}
+
+// Static pages carry empty <span data-visits="path"> cells, plus live slots and the timeline on /.
 // Fill them while the page streams out, so numbers arrive with the page and never pop in.
 async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
   const isHome = url.pathname === "/" || url.pathname === "/index.html";
-  const [res, counts, dash, cards] = await Promise.all([
+  const [res, counts, dash, timeline] = await Promise.all([
     env.ASSETS.fetch(new Request(url, { method: req.method, headers: { accept: req.headers.get("accept") ?? "*/*" } })),
     loadVisits(ctx),
     SITE.hasStats ? loadDashboard(env, ctx, url.origin) : Promise.resolve(undefined),
-    isHome ? publicCards(env, ctx) : Promise.resolve([]),
+    isHome ? loadTimeline(env, ctx, url.origin) : undefined,
   ]);
   if (res.status === 404) return notFoundResponse(req, url, env);
   if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) return res;
@@ -369,14 +433,16 @@ async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: UR
     rw.on("[data-visits]", { element: (el) => { el.setInnerContent(total(el.getAttribute("data-visits") ?? "").toLocaleString("en-US")); } });
   }
   const pHtml = presenceHtml(dash?.presence);
-  if (pHtml) rw.on("[data-presence]", { element: (el) => { el.setInnerContent(pHtml, { html: true }); } });
+  if (pHtml) rw.on("[data-presence]", {
+    element: (el) => { el.setInnerContent(el.getAttribute("data-presence") === "short" ? presenceHtml(dash?.presence, true) : pHtml, { html: true }); },
+  });
   const sHtml = liveStatsHtml(dash?.summary);
   if (sHtml) rw.on("[data-stats]", { element: (el) => { el.setInnerContent(sHtml, { html: true }); } });
-  if (isHome) {
-    const lHtml = latelyHtml(cards);
-    rw.on("[data-lately]", {
-      element: (el) => { if (lHtml) el.replace(lHtml, { html: true }); else el.remove(); },
-    });
+  if (timeline?.days.length) {
+    const view = { lane: null, more: new Set<string>(), open: new Set(firstOpen(timeline)) };
+    rw.on("[data-timeline]", { element: (el) => { el.setInnerContent(timelineHtml(timeline, SITE.lanes, view), { html: true }); } });
+    const week = weekHtml(timeline.days[0].week);
+    if (week) rw.on("[data-week]", { element: (el) => { el.removeAttribute("hidden"); el.setInnerContent(week, { html: true }); } });
   }
   return rw.transform(out);
 }
@@ -599,6 +665,7 @@ export default {
       }
       if (path === "/visit") return countVisit(req, env, ctx, url);
       if (path === "/api/visits") return visitsApi(req, ctx);
+      if (isRead && path === "/api/timeline") return timelineResponse(req, env, ctx, url);
       if (path === "/api/presence") return presenceApi(req, env, ctx);
       if (path === "/api/stats/summary") return statsSummary(req, ctx);
       if (path === "/api/stats/cursor") return statsCursor(req, env, ctx);
