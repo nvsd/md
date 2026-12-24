@@ -4,9 +4,9 @@
     {
       "name": "scientific-method",
       "type": "skill-md",
-      "description": "Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or iterating where \"it didn't work\" is a valid result.",
+      "description": "Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or running multiple experiments in parallel where \"it didn't work\" is a valid result.",
       "url": "/skills/scientific-method/SKILL.md",
-      "digest": "sha256:4027034bcb0003219cc0a0769fb221382d1db589cb2577f89c2db17d62894902"
+      "digest": "sha256:d8a3ee98d5419040e2515501169750b4454eca21e348d56b08d2ab7e3110e4cd"
     },
     {
       "name": "show-work",

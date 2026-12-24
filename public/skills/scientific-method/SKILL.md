@@ -1,9 +1,9 @@
 ---
 name: scientific-method
-description: Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or iterating where "it didn't work" is a valid result.
+description: Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or running multiple experiments in parallel where "it didn't work" is a valid result.
 license: MIT
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   homepage: https://zack.md/skills/scientific-method/SKILL.md
   date: "2026-12-24"
 ---
@@ -55,6 +55,15 @@ Compare Before and After directly and pick one verdict:
 
 If the verdict is **Didn't work** or **Inconclusive**, revert the change unless asked to keep it, and note what the test ruled out.
 
+## Running multiple experiments in parallel
+
+When you have several hypotheses to test against the same baseline, run them **in parallel whenever possible** instead of one by one.
+
+- Capture one shared **Before** baseline first, then fan out each hypothesis in its own isolated workspace, branch, worktree, or subagent so changes can't leak across runs.
+- Every parallel experiment still changes only one variable and runs the exact same check against that shared baseline.
+- **When to stay sequential:** Don't run checks in parallel if they compete for the same measured resource (like speed, memory, disk, or network benchmarks on one machine) or share mutable state (like one database or account). You can still build or prepare the variants in parallel, then run the timing checks one at a time.
+- Compare all results side by side in one table. Keep the winner only if it beat the bar, or discard all of them if none worked. If you later combine two winning changes, treat the combination as a new experiment and measure it again.
+
 ## Report format
 
 Keep results short and easy to scan:
@@ -70,6 +79,6 @@ Keep results short and easy to scan:
 - **Action:** Kept change | Reverted change (<one-line takeaway or next hypothesis>)
 ```
 
-When running several experiments in a row, keep a short table so dead ends aren't tested twice:
+When running several experiments (in parallel or in sequence), summarize them in one table so results are easy to compare and dead ends aren't tested twice:
 
 `| # | Hypothesis | Before | After | Verdict | Action |`

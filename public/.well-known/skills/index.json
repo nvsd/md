@@ -2,7 +2,7 @@
   "skills": [
     {
       "name": "scientific-method",
-      "description": "Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or iterating where \"it didn't work\" is a valid result.",
+      "description": "Run simple before-and-after experiments for anything, from code and prompts to product ideas and configs. Use when testing a hypothesis, checking whether a change actually helps, or running multiple experiments in parallel where \"it didn't work\" is a valid result.",
       "files": [
         "SKILL.md"
       ]
