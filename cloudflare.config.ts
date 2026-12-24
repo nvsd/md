@@ -11,8 +11,8 @@ export default defineConfig({
 			"zack.md",
 		],
 		assets: {
-			// Notes are rendered, and pages get their visit counts. Pictures, the script, and the stylesheet skip the Worker.
-			runWorkerFirst: ["/*", "!/img/*", "!/js/*", "!/css/*", "!/style.css", "!/favicon.svg", "!/files.json", "!/stats.json"],
+			// Notes are rendered, and pages get their visit counts. Pictures, fonts, the script, and the stylesheet skip the Worker.
+			runWorkerFirst: ["/*", "!/img/*", "!/js/*", "!/css/*", "!/fonts/*", "!/style.css", "!/favicon.svg", "!/files.json", "!/stats.json"],
 		},
 		exports: {
 			// Visit counts: one SQLite-backed Durable Object for the whole site.

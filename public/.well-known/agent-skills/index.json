@@ -2,6 +2,13 @@
   "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
   "skills": [
     {
+      "name": "show-work",
+      "type": "skill-md",
+      "description": "Puts finished work on a public project timeline as pictures, designs, or commits, after a privacy check. Use after building something people can see, when asked to show, screenshot, or post work, or to fill in a timeline that looks thin.",
+      "url": "/skills/show-work/SKILL.md",
+      "digest": "sha256:e2a6bdb0a0f758ac2d461857bd43041dc6d4350993dff0e97228ac50ce937799"
+    },
+    {
       "name": "source-breakdown",
       "type": "skill-md",
       "description": "Turn an article, blog series, talk or other source into a step-by-step markdown note for zack.md, with strict front matter and labels from the zack.md taxonomy, a humanizer pass, and a link from the homepage. Use when asked to \"break down\", \"turn into steps\" or \"make a zack.md note\" from a URL or document.",

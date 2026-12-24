@@ -99,7 +99,9 @@ export function initSearch(form: HTMLFormElement, input: HTMLInputElement) {
   input.addEventListener("input", render)
   input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (input.value) { input.value = ""; render() } else input.blur()
+      if (input.value) { input.value = ""; render() }
+      else if (input.closest("dialog")) return // Esc closes the dialog.
+      else input.blur()
       e.preventDefault()
     } else if (e.key === "ArrowDown" && !box.hidden) {
       e.preventDefault(); setSel(selected + 1)

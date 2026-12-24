@@ -33,4 +33,22 @@ building:
   - name: Vein
     url: https://github.com/builtbyfriends/vein
     swatches: ["#b91c1c", "#18181b", "#f4f4f5"]
+# The lines on the homepage timeline, left to right. A repo is public, and its commits are shown too.
+lanes:
+  - name: Doomed
+    color: "#e8502e"
+    repo: builtbyfriends/doomed
+  - name: BuildWithFriends
+    color: oklch(0.549 0.228 294.32)
+  - name: Vein
+    color: "#b91c1c"
+    repo: builtbyfriends/vein
+  - name: Shhh
+    color: oklch(0.6 0.13 235)
+    repo: nvsd/shhh
+  - name: ManyAve
+    color: "#6545a0"
+  - name: zack.md
+    color: var(--fg)
+    repo: nvsd/md
 ---

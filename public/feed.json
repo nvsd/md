@@ -12,6 +12,14 @@
   ],
   "items": [
     {
+      "id": "https://zack.md/skills/show-work/SKILL.md",
+      "url": "https://zack.md/skills/show-work/SKILL.md",
+      "title": "show-work",
+      "summary": "Puts finished work on a public project timeline as pictures, designs, or commits, after a privacy check. Use after building something people can see, when asked to show, screenshot, or post work, or to fill in a timeline that looks thin.",
+      "date_published": "2026-12-24T00:00:00Z",
+      "date_modified": "2026-12-24T00:00:00Z"
+    },
+    {
       "id": "https://zack.md/skills/voice-edit/SKILL.md",
       "url": "https://zack.md/skills/voice-edit/SKILL.md",
       "title": "voice-edit",

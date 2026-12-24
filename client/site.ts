@@ -95,10 +95,37 @@ w.addEventListener("pagereveal", (ev) => { const e = ev as VTEvent; morphTitle(e
 
 // ---------- lazy-loaded features ----------
 
-declare const __WEBMCP__: string, __REVIEW__: string, __PEEK__: string, __SEARCH__: string
+declare const __WEBMCP__: string, __REVIEW__: string, __PEEK__: string, __SEARCH__: string, __TIMELINE__: string
 
 const mc = (d as Document & { modelContext?: ModelContext }).modelContext ?? (navigator as Navigator & { modelContext?: ModelContext }).modelContext
 if (mc) void import(__WEBMCP__).then((m) => m.initWebMcp(mc))
+
+const timeline = $<HTMLElement>("main.tl")
+if (timeline) void import(__TIMELINE__).then((m) => m.initTimeline(timeline))
+
+// Files and search open in a dialog on the homepage. Links to it from other pages end in #files.
+const files = $<HTMLDialogElement>("dialog#files")
+const openFiles = () => {
+  if (!files || files.open) return
+  files.showModal()
+  // Don't raise a phone's keyboard before anyone asked to type.
+  if (matchMedia("(pointer:coarse)").matches) (d.activeElement as HTMLElement | null)?.blur()
+}
+if (files) {
+  d.addEventListener("click", (e) => {
+    const t = e.target instanceof Element ? e.target : null
+    if (!t) return
+    if (t.closest("a[data-files]")) { e.preventDefault(); openFiles() }
+    else if (t === files || t.closest("[data-close]")) files.close()
+  })
+  const fromHash = () => {
+    if (l.hash !== "#files") return
+    history.replaceState(history.state, "", l.pathname + l.search)
+    openFiles()
+  }
+  w.addEventListener("hashchange", fromHash)
+  fromHash()
+}
 
 const deck = $<HTMLElement>(".deck")
 if (deck) void import(__REVIEW__).then((m) => m.initReview(deck))
@@ -120,6 +147,7 @@ if (sForm && sInput) {
     if (t && (t.matches("input,textarea,select") || t.isContentEditable)) return
     e.preventDefault()
     boot()
+    openFiles()
     sInput.focus()
   })
 }
