@@ -209,11 +209,16 @@ function loop(lane: number, pictures: number): string {
 
 const plural = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
 
+const icon = (body: string) => `<svg class="wi" viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
+const CLOCK = icon(`<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.4 1.6"/>`);
+const COMMIT = icon(`<circle cx="8" cy="8" r="3"/><path d="M1 8h4M11 8h4"/>`);
+const PULL = icon(`<circle cx="4" cy="3.5" r="1.8"/><circle cx="4" cy="12.5" r="1.8"/><circle cx="12" cy="12.5" r="1.8"/><path d="M4 5.3v5.4M12 10.7V6a2.5 2.5 0 0 0-2.5-2.5H7.6M9.4 1.6 7.5 3.5l1.9 1.9"/>`);
+
 export function weekHtml(week?: Week): string {
   if (!week) return "";
   const t = week.totals;
-  return `<b>${esc(week.label)}</b>${week.hours ? `<span title="estimated hours">~${week.hours}h</span>` : ""}${t
-    ? `<span>${plural(t.commits, "commit")}</span><span class="pr">${plural(t.prs, "pull request")}</span><span><span class="add">+${t.additions.toLocaleString("en-US")}</span> <span class="del">−${t.deletions.toLocaleString("en-US")}</span></span>`
+  return `<b>${esc(week.label)}</b>${week.hours ? `<span title="estimated hours">${CLOCK}~${week.hours}h</span>` : ""}${t
+    ? `<span>${COMMIT}${t.commits.toLocaleString("en-US")}<span class="wd"> ${t.commits === 1 ? "commit" : "commits"}</span></span><span class="pr">${PULL}${plural(t.prs, "pull request")}</span><span><span class="add">+${t.additions.toLocaleString("en-US")}</span> <span class="del">−${t.deletions.toLocaleString("en-US")}</span></span>`
     : ""}`;
 }
 
