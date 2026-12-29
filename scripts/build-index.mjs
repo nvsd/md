@@ -22,6 +22,7 @@
 // alphabetically, then agents/ and skills/. A file's address is its path under
 // public/, nothing else.
 // Usage: bun run index   (run after adding, moving or editing a file)
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { esc, isoDate, splitFrontMatter, crumbUp, crumbHere, searchForm, renderPage } from "../src/shared.ts";
@@ -62,10 +63,15 @@ const siteBuilding = Array.isArray(siteMeta.building)
 			swatches: Array.isArray(b.swatches) ? b.swatches.map(String) : [],
 		}))
 	: [];
+const hashRepo = (name) => createHash("sha256").update(name.toLowerCase()).digest("hex").slice(0, 16);
 const siteLanes = Array.isArray(siteMeta.lanes)
 	? siteMeta.lanes
 		.filter((l) => l && typeof l === "object" && l.name && l.color)
-		.map((l) => ({ name: String(l.name), color: String(l.color), ...(l.repo ? { repo: String(l.repo) } : {}) }))
+		.map((l) => {
+			// The stats ledger knows a repository only by the hash of its name, as in scripts/commit-stats.mjs.
+			const ledger = [...(l.repo ? [hashRepo(String(l.repo))] : []), ...(Array.isArray(l.ledger) ? l.ledger.map(String) : [])];
+			return { name: String(l.name), color: String(l.color), ...(l.repo ? { repo: String(l.repo) } : {}), ...(ledger.length ? { ledger } : {}) };
+		})
 	: [];
 const siteAvatar = siteMeta.avatar ?? null;
 const hasVoice = existsSync(join(pub, "agents/voice.md"));

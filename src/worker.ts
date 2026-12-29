@@ -34,7 +34,7 @@ import {
   type PrRecord, type StatsDashboard, type StatsSummary,
 } from "./stats";
 import { isTerminalClient, renderTerminalIndex } from "./terminal";
-import { buildTimeline, type Commit, firstOpen, type Timeline, timelineHtml, weekHtml } from "./timeline";
+import { buildTimeline, type Commit, firstOpen, type Timeline, timelineHtml, windowHtml } from "./timeline";
 
 export { Stats };
 
@@ -206,6 +206,7 @@ async function fetchDashboardFresh(env: Env, ctx: ExecutionContext, origin: stri
         const fallback: StatsDashboard = {
           summary,
           weekly: [],
+          hourly: [],
           presence: { online: false, status: "offline", activity: null, lastShippedAt: summary.cursor, lastLanguage: summary.languages[0]?.name ?? null, until: null },
         };
         dashboardCache = { at: Date.now(), data: fallback };
@@ -393,7 +394,7 @@ async function loadTimeline(env: Env, ctx: ExecutionContext, origin: string): Pr
     publicCommits(env, ctx),
     SITE.hasStats ? loadDashboard(env, ctx, origin) : undefined,
   ]);
-  return buildTimeline({ lanes: SITE.lanes, sessions, commits, shots: SHOTS, weeks: dash?.weekly ?? [], now: Date.now() });
+  return buildTimeline({ lanes: SITE.lanes, sessions, commits, shots: SHOTS, ledger: dash?.hourly.length ? dash.hourly : undefined, now: Date.now() });
 }
 
 async function timelineResponse(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
@@ -440,10 +441,10 @@ async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: UR
   const sHtml = liveStatsHtml(dash?.summary);
   if (sHtml) rw.on("[data-stats]", { element: (el) => { el.setInnerContent(sHtml, { html: true }); } });
   if (timeline?.days.length) {
-    const view = { lane: null, more: new Set<string>(), open: new Set(firstOpen(timeline)) };
+    const view = { metric: "commits" as const, lane: null, more: new Set<string>(), open: new Set(firstOpen(timeline)) };
     rw.on("[data-timeline]", { element: (el) => { el.setInnerContent(timelineHtml(timeline, SITE.lanes, view), { html: true }); } });
-    const week = weekHtml(timeline.days[0].week);
-    if (week) rw.on("[data-week]", { element: (el) => { el.removeAttribute("hidden"); el.setInnerContent(week, { html: true }); } });
+    const week = windowHtml(timeline.window);
+    rw.on("[data-week]", { element: (el) => { el.removeAttribute("hidden"); el.setInnerContent(week, { html: true }); } });
   }
   return rw.transform(out);
 }
