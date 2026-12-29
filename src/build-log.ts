@@ -1,38 +1,39 @@
 // What /build-log shows for each project, and the names its charts use.
 import type { Picture } from "./timeline";
 
-/** One look a project has had. `label` says what it is, in a few words. */
+/** How a project looks. `label` says what it is, in a few words. */
 type Look = Picture & { label: string };
-/**
- * Only pictures listed here appear on /build-log. `now` is the current look, and `before` holds the looks that led
- * to it, newest first, so early work never shows up without what it became.
- */
-type ProjectPage = { name: string; about: string; now?: Look; before?: Look[] };
+/** Only what is listed here appears on /build-log. `now` is the newest look, as a picture or a film of that project alone. */
+type ProjectPage = { name: string; about: string; now?: Look | Film };
 
 const img = (src: string, width: number, height: number, alt: string, label: string, dark?: string): Look =>
   ({ src: `/img/${src}`, ...(dark ? { dark: `/img/${dark}` } : {}), width, height, alt, label });
+
+/** A silent film of about ten seconds, 1920x1080, with a picture to show until it plays. */
+type Film = { src: string; poster: string; alt: string; label: string };
 
 export const PROJECTS: ProjectPage[] = [
   {
     name: "BuildWithFriends",
     about: "A shared place for friends and AI agents to plan, build, and talk.",
-    now: img("build-log/buildwithfriends-mac-light.30f2960b.webp", 1280, 768, "A project chat next to its list of threads, with sample data", "The Mac app", "build-log/buildwithfriends-mac-dark.4611dd51.webp"),
-    before: [
-      img("build-log/buildwithfriends-web-after.606ac45e.webp", 960, 600, "A dark web app with a sidebar, a chat, and a board of cards", "The web app, redesigned"),
-      img("build-log/buildwithfriends-web-before.7ba73c3f.webp", 960, 600, "An older web app with purple buttons and three columns of settings", "The web app before that"),
-    ],
+    now: {
+      src: "/film/buildwithfriends.e0a3247b.mp4", poster: "/img/build-log/buildwithfriends-film.a3db2744.webp", label: "Issues in the Mac app",
+      alt: "Typing a new issue, dragging cards across a board, then finishing an issue, with sample data",
+    },
   },
   { name: "Vein", about: "Checks and merges code from many AI agents at once." },
   {
     name: "Doomed",
     about: "A framework for native Mac apps that update without restarting.",
-    now: img("timeline/doomed-shop.6ce08ba1.webp", 1280, 800, "A shop app after nine live updates in the same window, without a relaunch", "Ten versions in one window"),
+    now: {
+      src: "/film/doomed.03545d32.mp4", poster: "/img/build-log/doomed-film.3c244059.webp", label: "A person and an agent in one window",
+      alt: "A person and an AI agent each move their own pointer, fix an animation, and drag cards at the same time",
+    },
   },
   {
     name: "ManyAve",
     about: "Dues, mail, and records for neighborhood associations.",
     now: img("timeline/manyave-dues-light.c24d11fc.webp", 1280, 800, "A sample association’s dues by street, with who has paid", "Dues", "timeline/manyave-dues-dark.6e679417.webp"),
-    before: [img("build-log/manyave-dues-before.987db855.webp", 960, 540, "An older dues page with a row of buttons above a short table", "Dues before the redesign")],
   },
   {
     name: "Shhh",
@@ -43,14 +44,12 @@ export const PROJECTS: ProjectPage[] = [
     name: "zack.md",
     about: "This site.",
     now: img("timeline/timeline-light.7f9b31d0.webp", 1280, 800, "One colored line per project, with branches to sessions, commits, and pictures", "The homepage as a timeline", "timeline/timeline-dark.7a38f8ed.webp"),
-    before: [img("timeline/file-list.00fe0429.webp", 1280, 800, "Folders and files in one striped table with dates and visits", "The homepage as a file list")],
   },
   { name: "Geyser", about: "Streams games from a Windows computer to a Mac." },
   {
     name: "Institute",
     about: "Turns a book or topic into narrated lessons.",
     now: img("build-log/institute-player.6d99fa32.webp", 1280, 875, "A lesson with an animated diagram and a caption under it", "The lesson player"),
-    before: [img("build-log/institute-player-before.da314b45.webp", 960, 656, "An older lesson player with more buttons and a faint diagram", "The first player")],
   },
   {
     name: "Open Games",

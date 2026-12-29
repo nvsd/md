@@ -1,8 +1,8 @@
 // Written by `bun run index`: what every page links, so the Worker's pages match the built ones.
 import type { SiteConfig } from "./shared";
 import type { Shot } from "./timeline";
-export const SCRIPT = "/js/site.49f8686b78.js";
-export const STYLE = "/css/style.d420c0be23.css";
+export const SCRIPT = "/js/site.77c372618f.js";
+export const STYLE = "/css/style.7f6efabca4.css";
 export const SITE: SiteConfig = {
   "name": "Zack Novosad",
   "host": "zack.md",

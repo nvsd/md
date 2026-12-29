@@ -37,6 +37,15 @@ if (visitCells.length) {
   })
 }
 
+// ---------- films ----------
+
+if (w.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  for (const film of d.querySelectorAll<HTMLVideoElement>("video[autoplay]")) {
+    film.autoplay = false
+    film.pause()
+  }
+}
+
 // ---------- history folder state & Esc back ----------
 
 type NavEntry = { url?: string | null; index: number; getState: () => Record<string, unknown> | undefined }
