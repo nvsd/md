@@ -459,6 +459,12 @@ function importedShas(commits, createdAt) {
   return new Set(before.filter((c) => mixed || isSquash(c.message)).map((c) => c.oid));
 }
 
+// The same commit can sit in several repositories, so decide only once all of them are read: a commit from
+// one of your merged pull requests never counts, and one skipped as imported still counts where it was made.
+const candidates = new Map();
+const inPullRequests = new Set();
+const importedOnly = new Set();
+
 for (const repo of repos) {
   const [owner, name] = repo.nameWithOwner.split("/");
   const repoHash = hashRepo(repo.nameWithOwner);
@@ -479,6 +485,7 @@ for (const repo of repos) {
           author,
         });
       } catch {
+        console.warn("One repository's history could not be read to the end.");
         break;
       }
       const hist = data.repository?.defaultBranchRef?.target?.history;
@@ -504,40 +511,44 @@ for (const repo of repos) {
     const inOwnMergedPr = (c.associatedPullRequests?.nodes || []).some(
       (p) => p?.merged && p.author?.login?.toLowerCase() === login.toLowerCase(),
     );
-    if (inOwnMergedPr || imported.has(c.oid)) {
-      await queuePruneSha(c.oid);
-      continue;
-    }
-
-    let additions = Number(c.additions) || 0;
-    let deletions = Number(c.deletions) || 0;
-
-    // Fetch per-file diff to filter out lockfiles/generated noise on non-trivial direct commits.
-    if (additions + deletions > 200) {
-      const detail = await ghRest(`/repos/${owner}/${name}/commits/${c.oid}`);
-      if (Array.isArray(detail.body?.files)) {
-        const filtered = sumFilteredFiles(
-          detail.body.files.map((f) => ({
-            path: f.filename || "",
-            additions: f.additions || 0,
-            deletions: f.deletions || 0,
-          })),
-        );
-        additions = filtered.additions;
-        deletions = filtered.deletions;
-      }
-    }
-
-    await queueCommit({
-      sha: c.oid,
-      repoHash,
-      committedAt: c.committedDate,
-      additions,
-      deletions,
-      language,
-      source: sourceTag,
-    });
+    if (inOwnMergedPr) inPullRequests.add(c.oid);
+    else if (imported.has(c.oid)) importedOnly.add(c.oid);
+    else if (!candidates.has(c.oid)) candidates.set(c.oid, { c, owner, name, repoHash, language });
   }
+}
+
+for (const sha of inPullRequests) await queuePruneSha(sha);
+for (const sha of importedOnly) if (!candidates.has(sha)) await queuePruneSha(sha);
+for (const [sha, { c, owner, name, repoHash, language }] of candidates) {
+  if (inPullRequests.has(sha)) continue;
+  let additions = Number(c.additions) || 0;
+  let deletions = Number(c.deletions) || 0;
+
+  // Fetch per-file diff to filter out lockfiles/generated noise on non-trivial direct commits.
+  if (additions + deletions > 200) {
+    const detail = await ghRest(`/repos/${owner}/${name}/commits/${c.oid}`);
+    if (Array.isArray(detail.body?.files)) {
+      const filtered = sumFilteredFiles(
+        detail.body.files.map((f) => ({
+          path: f.filename || "",
+          additions: f.additions || 0,
+          deletions: f.deletions || 0,
+        })),
+      );
+      additions = filtered.additions;
+      deletions = filtered.deletions;
+    }
+  }
+
+  await queueCommit({
+    sha,
+    repoHash,
+    committedAt: c.committedDate,
+    additions,
+    deletions,
+    language,
+    source: sourceTag,
+  });
 }
 
 await flushPending();
