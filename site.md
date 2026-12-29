@@ -34,12 +34,14 @@ building:
     url: https://github.com/builtbyfriends/vein
     swatches: ["#b91c1c", "#18181b", "#f4f4f5"]
 # The lines on the homepage timeline, left to right. A repo is public, and its commits are shown too.
+# For any other project, ledger lists the hashed repository names the stats ledger counts its commits under.
 lanes:
   - name: Doomed
     color: "#e8502e"
     repo: builtbyfriends/doomed
   - name: BuildWithFriends
     color: oklch(0.549 0.228 294.32)
+    ledger: [9155fe6dac04636b, feb9923a2f8a98e2]
   - name: Vein
     color: "#b91c1c"
     repo: builtbyfriends/vein
@@ -48,6 +50,7 @@ lanes:
     repo: nvsd/shhh
   - name: ManyAve
     color: "#6545a0"
+    ledger: [ad6c365421924efd]
   - name: zack.md
     color: var(--fg)
     repo: nvsd/md

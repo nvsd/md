@@ -667,7 +667,7 @@ html:has(dialog[open]) { overflow: hidden; }
   }
   &.swipe { display: none; }
 }
-/* The week's totals start under the header, in place of the first week's own, and slide up into the bar. */
+/* The totals start under the header, in place of the ones in the page, and slide up into the bar. */
 .wb {
   position: absolute; top: 156px; left: calc(var(--gut) + var(--lc)); display: flex; gap: 0 16px; padding-block: 12px; white-space: nowrap;
   translate: 0 calc(var(--up) - 28px * var(--p));
@@ -676,12 +676,40 @@ html:has(dialog[open]) { overflow: hidden; }
 :is(.wb, .wk) b { font-weight: 500; color: var(--fg); }
 .wi { width: 13px; height: 13px; margin-right: 6px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .wk { display: grid; grid-template-columns: var(--gut) var(--lc) minmax(0, 1fr); & p { display: flex; flex-wrap: wrap; gap: 0 16px; padding-block: 12px; } }
-.wk[data-w="0"] p { visibility: hidden; }
+.wk.top p { visibility: hidden; }
 .foot { flex: 1; & p { padding-bottom: 96px; } & a { color: var(--fg); } & a:hover { text-decoration: underline; text-underline-offset: .25em; } }
+
+/* The graph. Each project's line bends off into a row of its own and rises where the work was. The rows sit
+   closer than the peaks are tall, so a peak passes behind the rows under it. */
+.gr { --rh: 32px; --vw: 64px; position: relative; }
+.gt {
+  display: flex; flex-wrap: wrap; gap: 0 18px; padding-bottom: 52px;
+  & button {
+    min-height: 36px; margin: 0; padding: 0; border: 0; background: none; font: .8125rem/1.25rem var(--sans); color: var(--mu); cursor: pointer; transition: color .12s ease-out;
+    &:hover, &[aria-pressed="true"] { color: var(--fg); }
+    &[aria-pressed="true"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 7px; }
+  }
+}
+@media (scripting: none) { .gt { visibility: hidden; } }
+.rg {
+  --y: calc(var(--rh) / 2); --nx: var(--lc); height: var(--rh); margin-left: var(--gut);
+  & .cell { padding: 0 var(--vw) 0 0; transition: opacity .12s ease-out; }
+  &.off .cell { opacity: .25; }
+  & .rn { position: absolute; right: calc(100% + var(--lc) + 12px); top: calc(var(--y) - 10px); font: .8125rem/1.25rem var(--sans); white-space: nowrap; }
+  & svg { position: absolute; left: 0; top: calc(var(--y) - 64px); width: calc(100% - var(--vw)); height: 64px; overflow: visible; }
+  & .rf { fill: color-mix(in oklab, var(--c) 14%, var(--bg)); }
+  & .rl { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  & b { position: absolute; right: 0; top: calc(var(--y) - 10px); font-weight: 400; font-variant-numeric: tabular-nums; }
+}
+.gd {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 0 var(--vw) 28px 0; height: 32px;
+  & > * { position: relative; display: flex; align-items: end; justify-content: center; margin-top: calc(var(--rh) * -1 * var(--rows) - 40px); border-radius: var(--r-lg); color: var(--mu); }
+  & > :is(:hover, :focus-visible) { background: color-mix(in oklab, var(--fg) 5%, transparent); color: var(--fg); }
+}
 
 /* Days, and under each a list of rows: the time, the lines, and what happened. */
 .days { position: relative; flex: 1; display: flex; flex-direction: column; & > p { padding: 24px 0 96px; } }
-.day { display: grid; grid-template-columns: var(--gut) minmax(0, 1fr); }
+.day { scroll-margin-top: 88px; display: grid; grid-template-columns: var(--gut) minmax(0, 1fr); }
 .day h2 {
   position: sticky; top: 96px; z-index: 1; align-self: start; margin-bottom: var(--band); padding-top: 10px;
   font: 500 var(--text-sm)/1.375rem var(--sans);
@@ -795,8 +823,11 @@ html:has(dialog[open]) { overflow: hidden; }
     & .wi { width: 12px; height: 12px; margin-right: 4px; }
   }
   .hd[data-bar] :is(.flt.swipe, .wb) { visibility: visible; opacity: 1; }
-  .wk p { gap: 0 10px; } .wk[data-w="0"] p { visibility: visible; }
-  .day { display: block; }
+  .wk p { gap: 0 10px; } .wk.top p { visibility: visible; }
+  .gr { --rh: 40px; --vw: 48px; } .gt { gap: 0 16px; & button { min-height: 40px; } }
+  .rg { & .rn { right: auto; left: 0; top: calc(var(--y) + 2px); z-index: 1; font-size: .6875rem; line-height: 1rem; color: var(--mu); } }
+  .gd .wd { display: none; }
+  .day { scroll-margin-top: 116px; display: block; }
   .day h2 { position: static; display: grid; grid-template-columns: var(--lc) auto 1fr; margin: 0; padding: 0; & .ln { display: block; } & .dt { padding: 14px 10px 4px 0; } & .m { padding-top: 15px; } }
   .bd { margin-left: -8px; & > :is(summary, p) { padding-inline: 8px; } & > summary { padding-block: 9px; } }
   .tl :is(.mt, .mo, .tg) { font-size: .75rem; letter-spacing: -.02em; }

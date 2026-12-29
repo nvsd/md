@@ -92,6 +92,15 @@ export interface WeeklyPoint {
   deletions: number;
 }
 
+export interface HourPoint {
+  repo: string; // repo hash
+  hour: string; // UTC, like 2026-01-31T09
+  commits: number;
+  prs: number;
+  additions: number;
+  deletions: number;
+}
+
 export interface PresenceState {
   online: boolean;
   status: string;
@@ -104,6 +113,7 @@ export interface PresenceState {
 export interface StatsDashboard {
   summary: StatsSummary;
   weekly: WeeklyPoint[];
+  hourly: HourPoint[];
   presence: PresenceState;
 }
 
@@ -477,6 +487,24 @@ export class Stats extends DurableObject {
     return sorted.slice(-Math.max(1, Math.min(104, limit)));
   }
 
+  // Commits, merged pull requests, and lines per repository and hour. A pull request's commits count when it merged.
+  hourly(days = 8): HourPoint[] {
+    const since = Date.now() - days * 86_400_000;
+    const { week } = dateParts(new Date(since).toISOString());
+    return this.ctx.storage.sql
+      .exec<HourPoint & Record<string, SqlStorageValue>>(
+        `SELECT repo_hash AS repo, hour, SUM(commits) AS commits, SUM(prs) AS prs, SUM(additions) AS additions, SUM(deletions) AS deletions
+         FROM (
+           SELECT repo_hash, strftime('%Y-%m-%dT%H', merged_at) AS hour, commits, 1 AS prs, additions, deletions FROM prs WHERE week >= ?
+           UNION ALL
+           SELECT repo_hash, strftime('%Y-%m-%dT%H', committed_at), 1, 0, additions, deletions FROM commits WHERE week >= ?
+         )
+         WHERE hour >= ? GROUP BY repo_hash, hour ORDER BY hour`,
+        week, week, new Date(since).toISOString().slice(0, 13),
+      )
+      .toArray();
+  }
+
   presence(): PresenceState {
     const latestPr = this.ctx.storage.sql
       .exec<{ ts: string; language: string | null }>(
@@ -535,6 +563,7 @@ export class Stats extends DurableObject {
     return {
       summary: this.summary(),
       weekly: this.weekly(weeks),
+      hourly: this.hourly(),
       presence: this.presence(),
     };
   }

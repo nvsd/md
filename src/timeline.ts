@@ -3,30 +3,40 @@
 // what's on it, so both sides share this file and it must stay free of anything only one of them has.
 import { esc } from "./esc";
 
-export type Lane = { name: string; color: string; repo?: string };
+/** `ledger` holds the hashed names of the repositories whose commits count toward this project. */
+export type Lane = { name: string; color: string; repo?: string; ledger?: string[] };
 export type Picture = { src: string; dark?: string; width: number; height: number; alt: string };
 export type Shot = { title: string; project: string; at: string; images: Picture[] };
 export type Commit = { sha: string; repo: string; at: string; title: string };
 export type Session = {
   id: string; date: string; title: string; project?: string; skills?: string[];
   takeaway?: string; result?: string; summary?: string;
-  source?: { app?: string; started_at?: string; ended_at?: string; duration_seconds?: number; active_seconds?: number };
+  source?: {
+    app?: string; started_at?: string; ended_at?: string; duration_seconds?: number; active_seconds?: number;
+    turns?: number; tool_calls?: number; tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
+  };
 };
-export type WeekTotals = { week: number; commits: number; prs: number; additions: number; deletions: number };
+/** What the ledger counted for one repository in one hour. `hour` is UTC, like 2026-01-31T09. */
+export type LedgerHour = { repo: string; hour: string; commits: number; prs: number; additions: number; deletions: number };
 
 type Base = { lane: number; title: string; time: string; sort: string };
 export type Item =
   | (Base & { kind: "session"; id: string; length: string; minutes: number; app: string; text: string; tags: string[] })
   | (Base & { kind: "commit"; sha: string; href: string })
   | (Base & { kind: "pictures"; images: Picture[] });
-export type Week = { label: string; hours: number; totals?: WeekTotals };
-export type Day = { id: string; n: number; sessions: number; top: Item[]; rest: Item[]; week?: Week };
+export type Window = { hours: number; totals?: { commits: number; prs: number; additions: number; deletions: number } };
+export type Day = { id: string; n: number; sessions: number; top: Item[]; rest: Item[] };
+export const METRICS = { commits: "Commits", turns: "Turns", tokens: "Tokens", tools: "Tool calls" } as const;
+export type Metric = keyof typeof METRICS;
+/** One row per project, then one for everything else, each with a number for every hour of the window. `now` is the hour it is. */
+export type Graph = { now: number; rows: Record<Metric, number[][]> };
 /** `below[i]` says that line i was also worked on shortly before the oldest day shown. */
-export type Timeline = { today: number; days: Day[]; below: boolean[]; total: number };
-export type View = { lane: number | null; more: ReadonlySet<string>; open: ReadonlySet<string> };
+export type Timeline = { today: number; days: Day[]; below: boolean[]; total: number; window: Window; graph: Graph };
+export type View = { metric: Metric; lane: number | null; more: ReadonlySet<string>; open: ReadonlySet<string> };
 
 const ZONE = "America/Chicago";
-const DAYS_SHOWN = 14;
+/** Today and the six days before it. */
+const DAYS_SHOWN = 7;
 const SESSIONS_PER_DAY = 5;
 const COMMITS_PER_DAY = 4;
 /** Days without work before a line ends. */
@@ -41,8 +51,8 @@ const shortFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "
 const dayNumber = (id: string) => Date.parse(`${id}T00:00:00Z`) / 86_400_000;
 const dayId = (n: number) => new Date(n * 86_400_000).toISOString().slice(0, 10);
 const shortDay = (n: number) => shortFormat.format(n * 86_400_000);
-/** Sunday of the day's week. The epoch was a Thursday. */
-const sundayOf = (n: number) => n - ((n + 4) % 7);
+const HOUR = 3_600_000;
+const hourFormat = new Intl.DateTimeFormat("en-US", { timeZone: ZONE, hour: "numeric", hourCycle: "h23" });
 
 function when(at?: string): { day: string; time: string; sort: string } | undefined {
   const ms = at ? Date.parse(at) : Number.NaN;
@@ -65,7 +75,7 @@ function hoursIn(spans: [number, number][]): number {
     total += to - Math.max(from, end);
     end = to;
   }
-  return Math.round(total / 3_600_000);
+  return Math.round(total / HOUR);
 }
 
 const newestFirst = (a: Item, b: Item) => b.sort.localeCompare(a.sort);
@@ -90,12 +100,22 @@ function pickCommits(items: Item[], limit: number): Set<Item> {
 }
 
 export function buildTimeline(input: {
-  lanes: Lane[]; sessions: Session[]; commits: Commit[]; shots: Shot[]; weeks: WeekTotals[]; now: number;
+  lanes: Lane[]; sessions: Session[]; commits: Commit[]; shots: Shot[]; ledger?: LedgerHour[]; now: number;
 }): Timeline {
-  const { lanes, sessions, commits, shots, weeks, now } = input;
+  const { lanes, sessions, commits, shots, ledger, now } = input;
   const laneOf = new Map(lanes.map((l, i) => [l.name.toLowerCase(), i]));
   const byDay = new Map<string, Item[]>();
-  const spans = new Map<number, [number, number][]>();
+  const spans: [number, number][] = [];
+  const today = dayNumber(dayFormat.format(now)), first = today - DAYS_SHOWN + 1;
+
+  const hourOf = (ms: number) => (dayNumber(dayFormat.format(ms)) - first) * 24 + Number(hourFormat.format(ms));
+  const blank = () => Array.from({ length: lanes.length + 1 }, () => new Array<number>(DAYS_SHOWN * 24).fill(0));
+  const rows: Graph["rows"] = { commits: blank(), turns: blank(), tokens: blank(), tools: blank() };
+  const nowHour = hourOf(now);
+  const count = (metric: Metric, lane: number, hour: number, n: number) => {
+    if (n && hour >= 0 && hour <= nowHour) rows[metric][lane][hour] += n;
+  };
+  const oldestMs = now - (nowHour + 2) * HOUR; // far enough back whatever the clocks did
   const add = (day: string, item: Item) => {
     const list = byDay.get(day);
     if (list) list.push(item);
@@ -105,12 +125,23 @@ export function buildTimeline(input: {
   for (const s of sessions) {
     const at = when(s.source?.started_at ?? s.source?.ended_at);
     const day = at?.day ?? s.date;
+    const lane = laneOf.get((s.project ?? "").toLowerCase());
     const seconds = secondsOf(s);
     if (at && seconds > 0) {
-      const sunday = sundayOf(dayNumber(day)), from = Date.parse(at.sort);
-      spans.set(sunday, [...(spans.get(sunday) ?? []), [from, from + seconds * 1000]]);
+      const from = Date.parse(at.sort), to = Math.max(from + seconds * 1000, Date.parse(s.source?.ended_at ?? "") || 0);
+      // Cards hold totals, so a session's turns and tokens are spread evenly from its start to its end.
+      const { turns = 0, tool_calls = 0, tokens = {} } = s.source ?? {};
+      const all = (tokens.input ?? 0) + (tokens.output ?? 0) + (tokens.cache_read ?? 0) + (tokens.cache_write ?? 0);
+      for (let t = Math.max(from, oldestMs); t < to;) {
+        const next = Math.min(to, (Math.floor(t / HOUR) + 1) * HOUR), part = (next - t) / (to - from), hour = hourOf(t);
+        const worked = Math.min(next, from + seconds * 1000);
+        if (hour >= 0 && worked > t) spans.push([t, worked]);
+        count("turns", lane ?? lanes.length, hour, turns * part);
+        count("tools", lane ?? lanes.length, hour, tool_calls * part);
+        count("tokens", lane ?? lanes.length, hour, all * part);
+        t = next;
+      }
     }
-    const lane = laneOf.get((s.project ?? "").toLowerCase());
     if (lane === undefined) continue;
     add(day, {
       kind: "session", lane, id: s.id, title: s.title, time: at?.time ?? "", sort: at?.sort ?? "",
@@ -130,10 +161,18 @@ export function buildTimeline(input: {
     if (at && lane !== undefined) add(at.day, { kind: "pictures", lane, title: s.title, time: at.time, sort: at.sort, images: s.images });
   }
 
+  const totals = { commits: 0, prs: 0, additions: 0, deletions: 0 };
+  for (const h of ledger ?? []) {
+    const hour = hourOf(Date.parse(`${h.hour}:00:00Z`));
+    if (hour < 0 || hour > nowHour) continue;
+    const lane = lanes.findIndex((l) => l.ledger?.includes(h.repo));
+    count("commits", lane < 0 ? lanes.length : lane, hour, h.commits);
+    totals.commits += h.commits; totals.prs += h.prs; totals.additions += h.additions; totals.deletions += h.deletions;
+  }
+  for (const m of ["turns", "tools", "tokens"] as const) rows[m] = rows[m].map((row) => row.map((v) => (m === "tokens" ? Math.round(v) : Math.round(v * 100) / 100)));
+
   const ids = [...byDay.keys()].sort().reverse();
-  let lastSunday: number | undefined;
-  const days = ids.slice(0, DAYS_SHOWN).map((id): Day => {
-    const n = dayNumber(id), sunday = sundayOf(n);
+  const days = ids.filter((id) => dayNumber(id) >= first).map((id): Day => {
     const items = (byDay.get(id) ?? []).sort(newestFirst);
     const worked = items.filter((it) => it.kind === "session");
     const pictured = items.some((it) => it.kind === "pictures");
@@ -142,16 +181,7 @@ export function buildTimeline(input: {
       ...pickCommits(items.filter((it) => it.kind === "commit"), pictured ? COMMITS_PER_DAY - 1 : COMMITS_PER_DAY),
     ]);
     const shown = (it: Item) => it.kind === "pictures" || keep.has(it);
-    const day: Day = { id, n, sessions: worked.length, top: items.filter(shown), rest: items.filter((it) => !shown(it)) };
-    if (sunday !== lastSunday) {
-      lastSunday = sunday;
-      day.week = {
-        label: `Week of ${shortDay(sunday)}`,
-        hours: hoursIn(spans.get(sunday) ?? []),
-        totals: weeks.find((w) => w.week === sunday * 86_400),
-      };
-    }
-    return day;
+    return { id, n: dayNumber(id), sessions: worked.length, top: items.filter(shown), rest: items.filter((it) => !shown(it)) };
   });
 
   const oldest = days.at(-1)?.n ?? 0;
@@ -161,7 +191,10 @@ export function buildTimeline(input: {
     const lastShown = worked.filter((n) => n >= oldest).at(-1);
     return before !== undefined && lastShown !== undefined && lastShown - before <= QUIET;
   });
-  return { today: dayNumber(dayFormat.format(now)), days, below, total: sessions.length };
+  return {
+    today, days, below, total: sessions.length,
+    window: { hours: hoursIn(spans), totals: ledger && totals }, graph: { now: nowHour, rows },
+  };
 }
 
 // ---------- drawing ----------
@@ -214,10 +247,8 @@ const CLOCK = icon(`<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.4 1.6"/>`);
 const COMMIT = icon(`<circle cx="8" cy="8" r="3"/><path d="M1 8h4M11 8h4"/>`);
 const PULL = icon(`<circle cx="4" cy="3.5" r="1.8"/><circle cx="4" cy="12.5" r="1.8"/><circle cx="12" cy="12.5" r="1.8"/><path d="M4 5.3v5.4M12 10.7V6a2.5 2.5 0 0 0-2.5-2.5H7.6M9.4 1.6 7.5 3.5l1.9 1.9"/>`);
 
-export function weekHtml(week?: Week): string {
-  if (!week) return "";
-  const t = week.totals;
-  return `<b>${esc(week.label)}</b>${week.hours ? `<span title="estimated hours">${CLOCK}~${week.hours}h</span>` : ""}${t
+export function windowHtml({ hours, totals: t }: Window): string {
+  return `<b>Last ${DAYS_SHOWN} days</b>${hours ? `<span title="estimated hours">${CLOCK}~${hours}h</span>` : ""}${t
     ? `<span>${COMMIT}${t.commits.toLocaleString("en-US")}<span class="wd"> ${t.commits === 1 ? "commit" : "commits"}</span></span><span class="pr">${PULL}${plural(t.prs, "pull request")}</span><span><span class="add">+${t.additions.toLocaleString("en-US")}</span> <span class="del">−${t.deletions.toLocaleString("en-US")}</span></span>`
     : ""}`;
 }
@@ -226,6 +257,75 @@ export const firstOpen = (t: Timeline): string[] => {
   const first = t.days.flatMap((d) => d.top).find((it) => it.kind === "session");
   return first?.kind === "session" ? [first.id] : [];
 };
+
+// ---------- the graph ----------
+
+/** How tall the busiest hour is drawn, in pixels, and how many hours each one spreads to either side. */
+const PEAK = 64, SPREAD = 1.6;
+const KERNEL = Array.from({ length: 11 }, (_, i) => Math.exp(-(((i - 5) / SPREAD) ** 2) / 2));
+
+/** Every row's height hour by hour, all on one scale so projects can be compared. */
+export function ridges(g: Graph, metric: Metric): number[][] {
+  const smooth = g.rows[metric].map((row) => row.slice(0, g.now + 1).map((_, at) =>
+    KERNEL.reduce((sum, k, i) => sum + k * (row[at + i - 5] ?? 0), 0)));
+  const top = Math.max(...smooth.flat()) || 1;
+  return smooth.map((row) => row.map((v) => (v / top) * PEAK));
+}
+const points = (heights: number[]) => heights.map((h, i) => `${i + .5} ${r1(PEAK - h)}`);
+export const ridgeFill = (heights: number[]) => `M0 ${PEAK}L${points(heights).join("L")}V${PEAK}Z`;
+/** The line along a row's top. Like the ones below, it stops where work stopped, whichever number is showing. */
+export function ridgePath(g: Graph, row: number, heights: number[]): string {
+  const work = Object.values(g.rows).map((rows) => rows[row]);
+  const worked = heights.flatMap((_, at) => (work.some((hours) => hours[at] > 0) ? [at] : []));
+  const running = worked.length > 0 && g.now - worked[worked.length - 1] <= QUIET * 24;
+  const on = (at: number) => {
+    const before = worked.findLast((h) => h <= at), after = worked.find((h) => h >= at);
+    if (before !== undefined && after !== undefined) return after - before <= QUIET * 24;
+    if (running) return true;
+    return Math.min(at - (before ?? -Infinity), (after ?? Infinity) - at) <= 5;
+  };
+  let pen = running, path = running ? `M0 ${PEAK}` : "";
+  points(heights).forEach((p, at) => {
+    const down = on(at);
+    if (down) path += `${pen ? "L" : "M"}${p}`;
+    pen = down;
+  });
+  return path;
+}
+
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+/** A row's number for one day of the window, or for all of it. */
+export function rowTotal(g: Graph, metric: Metric, row: number, day?: number): string {
+  const hours = g.rows[metric][row];
+  const n = Math.round((day === undefined ? hours : hours.slice(day * 24, day * 24 + 24)).reduce((a, b) => a + b, 0));
+  return n < 10_000 ? n.toLocaleString("en-US") : compact.format(n);
+}
+const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" });
+export const dayLabel = (t: Timeline, lanes: Lane[], metric: Metric, day: number) =>
+  `${shortDay(t.today - DAYS_SHOWN + 1 + day)}, ${METRICS[metric].toLowerCase()}: ${[...lanes.map((l) => l.name), "Other"].map((name, i) => `${name} ${rowTotal(t.graph, metric, i, day)}`).join(", ")}`;
+
+/** Each project's line bends off and runs through the week, rising where the work was. */
+function graphHtml(t: Timeline, lanes: Lane[], view: View, lines: (lane: number) => string, plain: string): string {
+  const { graph } = t, { metric } = view;
+  const names = [...lanes.map((l) => l.name), "Other"];
+  const worked = (i: number) => Object.values(graph.rows).some((rows) => rows[i].some((v) => v > 0));
+  const heights = ridges(graph, metric);
+  const tabs = (Object.keys(METRICS) as Metric[]).map((m) => `<button type="button" data-metric="${m}" aria-pressed="${m === metric}">${METRICS[m]}</button>`).join("");
+  const rows = names.map((name, i) => {
+    if (!worked(i)) return "";
+    const c = i < lanes.length ? color(i) : "var(--mu)";
+    const off = view.lane !== null && view.lane !== i ? " off" : "";
+    return `<li class="row rg${off}" data-row="${i}"><span class="ln" aria-hidden="true">${i < lanes.length ? lines(i) : plain}</span><div class="cell"><span class="rn">${esc(name)}</span><svg viewBox="0 0 ${DAYS_SHOWN * 24} ${PEAK}" preserveAspectRatio="none" aria-hidden="true" style="--c:${c}"><path class="rf" d="${ridgeFill(heights[i])}"/><path class="rl" d="${ridgePath(graph, i, heights[i])}"/></svg><b class="m">${rowTotal(graph, metric, i)}</b></div></li>`;
+  }).join("");
+  const listed = new Set(t.days.map((d) => d.n));
+  const days = Array.from({ length: DAYS_SHOWN }, (_, d) => {
+    const n = t.today - DAYS_SHOWN + 1 + d;
+    const text = `<span><span class="wd">${weekday.format(n * 86_400_000)} </span>${new Date(n * 86_400_000).getUTCDate()}</span>`;
+    const attrs = `data-day="${d}" aria-label="${esc(dayLabel(t, lanes, metric, d))}"`;
+    return listed.has(n) ? `<a href="#d-${dayId(n)}" ${attrs}>${text}</a>` : `<span role="img" ${attrs}>${text}</span>`;
+  }).join("");
+  return `<section class="gr" style="--rows:${names.filter((_, i) => worked(i)).length}" aria-label="The last ${DAYS_SHOWN} days by the hour"><div class="wk"><span></span><span class="ln" aria-hidden="true">${plain}</span><div class="gt" role="group" aria-label="What to show">${tabs}</div></div><ol>${rows}</ol><div class="wk gx"><span></span><span class="ln" aria-hidden="true">${plain}</span><div class="gd m">${days}</div></div></section>`;
+}
 
 type Row = { n: number; lanes: number[] } & ({ item: Item } | { more: Item[]; open: boolean } | { gap: true });
 
@@ -289,7 +389,7 @@ export function timelineHtml(t: Timeline, lanes: Lane[], view: View): string {
     return it.minutes >= 60 ? 13 : it.minutes >= 15 ? 10 : 8;
   };
 
-  let at = 0, week = 0;
+  let at = 0;
   const body = days.map(({ day, rows }) => {
     const through = `<span class="ln" aria-hidden="true">${passing(at)}</span>`;
     const list = rows.map((row) => {
@@ -317,13 +417,15 @@ export function timelineHtml(t: Timeline, lanes: Lane[], view: View): string {
       }
       return `<li class="row end"><span></span><span class="ln" aria-hidden="true">${lines}</span><div class="cell">${more}</div>${live.length ? twist(live, lanes.length) : ""}</li>`;
     }).join("");
-    const head = day.week && view.lane === null
-      ? `<div class="wk" data-w="${week++}"><span></span>${through}<p class="m">${weekHtml(day.week)}</p></div>`
-      : "";
     const count = view.lane === null && day.sessions ? plural(day.sessions, "session") : "";
-    return `${head}<section class="day"><h2>${through}<time class="dt" datetime="${day.id}">${shortDay(day.n)}</time><span class="m">${count}</span></h2><ol>${list}</ol></section>`;
+    return `<section class="day" id="d-${day.id}"><h2>${through}<time class="dt" datetime="${day.id}">${shortDay(day.n)}</time><span class="m">${count}</span></h2><ol>${list}</ol></section>`;
   }).join("");
 
+  // Lines that reach the top pass every row of the graph, and each bends off at its own.
+  const top = all.filter((i) => reachesTop[i]), plain = top.map((i) => seg(i)).join("");
+  const graph = graphHtml(t, lanes, view, (i) => plain + branch(i, reachesTop[i], reachesTop[i], top), plain);
+  const totals = view.lane === null ? `<div class="wk top"><span></span><span class="ln" aria-hidden="true">${plain}</span><p class="m">${windowHtml(t.window)}</p></div>` : "";
+
   const ends = (on: boolean[]) => all.filter((i) => on[i]).map((i) => seg(i)).join("");
-  return `<div class="head"><span class="ln rails" aria-hidden="true">${ends(reachesTop)}</span></div>${body}<div class="wk foot"><span></span><span class="ln" aria-hidden="true">${ends(reachesEnd)}</span><p class="m"><a href="/build-log">all ${plural(t.total, "session")} <span aria-hidden="true">→</span></a></p></div>`;
+  return `<div class="head"><span class="ln rails" aria-hidden="true">${ends(reachesTop)}</span></div>${totals}${graph}${body}<div class="wk foot"><span></span><span class="ln" aria-hidden="true">${ends(reachesEnd)}</span><p class="m"><a href="/build-log">all ${plural(t.total, "session")} <span aria-hidden="true">→</span></a></p></div>`;
 }

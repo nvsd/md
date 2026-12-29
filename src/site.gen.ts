@@ -1,8 +1,8 @@
 // Written by `bun run index`: what every page links, so the Worker's pages match the built ones.
 import type { SiteConfig } from "./shared";
 import type { Shot } from "./timeline";
-export const SCRIPT = "/js/site.35fa1e3228.js";
-export const STYLE = "/css/style.41a9b14e33.css";
+export const SCRIPT = "/js/site.4374bd8e24.js";
+export const STYLE = "/css/style.09149e9bd3.css";
 export const SITE: SiteConfig = {
   "name": "Zack Novosad",
   "host": "zack.md",
@@ -40,30 +40,49 @@ export const SITE: SiteConfig = {
     {
       "name": "Doomed",
       "color": "#e8502e",
-      "repo": "builtbyfriends/doomed"
+      "repo": "builtbyfriends/doomed",
+      "ledger": [
+        "6f7b7b376b52c90f"
+      ]
     },
     {
       "name": "BuildWithFriends",
-      "color": "oklch(0.549 0.228 294.32)"
+      "color": "oklch(0.549 0.228 294.32)",
+      "ledger": [
+        "9155fe6dac04636b",
+        "feb9923a2f8a98e2"
+      ]
     },
     {
       "name": "Vein",
       "color": "#b91c1c",
-      "repo": "builtbyfriends/vein"
+      "repo": "builtbyfriends/vein",
+      "ledger": [
+        "d0208eb3b8105c52"
+      ]
     },
     {
       "name": "Shhh",
       "color": "oklch(0.6 0.13 235)",
-      "repo": "nvsd/shhh"
+      "repo": "nvsd/shhh",
+      "ledger": [
+        "9d4fd09e74cfa3f6"
+      ]
     },
     {
       "name": "ManyAve",
-      "color": "#6545a0"
+      "color": "#6545a0",
+      "ledger": [
+        "ad6c365421924efd"
+      ]
     },
     {
       "name": "zack.md",
       "color": "var(--fg)",
-      "repo": "nvsd/md"
+      "repo": "nvsd/md",
+      "ledger": [
+        "b4d09e7038a67ce5"
+      ]
     }
   ],
   "hasVoice": true,

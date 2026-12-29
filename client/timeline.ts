@@ -1,6 +1,6 @@
 // The homepage timeline once it's on the page: the header that shrinks into a bar as you scroll, the
 // project filter, "more" on a day, and pictures at full size. The Worker has already drawn everything.
-import { type Lane, type Timeline, timelineHtml } from "../src/timeline"
+import { dayLabel, type Lane, type Metric, ridgeFill, ridgePath, ridges, rowTotal, type Timeline, timelineHtml } from "../src/timeline"
 
 declare const __LANES__: Lane[]
 
@@ -12,7 +12,7 @@ export function initTimeline(main: HTMLElement) {
   const bar = head.querySelector<HTMLElement>("[data-week]")
   const more = new Set<string>()
   let lane: number | null = null
-  let week = 0
+  let metric: Metric = "commits"
 
   let data: Promise<Timeline> | undefined
   const load = () => (data ??= fetch("/api/timeline")
@@ -22,7 +22,7 @@ export function initTimeline(main: HTMLElement) {
   // ---------- the header and its bar ----------
 
   // 0 at the top of the page, 1 once the header has become the bar. The glass waits until everything
-  // fits inside the bar's final height. The bar then shows the week you're reading.
+  // fits inside the bar's final height.
   const scrolled = () => {
     const css = getComputedStyle(head), px = (v: string) => Number.parseFloat(css.getPropertyValue(v))
     const inner = head.parentElement!
@@ -30,13 +30,6 @@ export function initTimeline(main: HTMLElement) {
     const p = (12 - from) / px("--d")
     head.style.setProperty("--p", String(Math.min(1, Math.max(0, p))))
     head.toggleAttribute("data-bar", p >= px("--at"))
-    if (!bar || lane !== null) return
-    const under = head.getBoundingClientRect().top + px("--gb") - 20
-    const weeks = [...days.querySelectorAll<HTMLElement>(".wk[data-w]")]
-    const n = Math.max(0, weeks.filter((el) => el.getBoundingClientRect().top < under).length - 1)
-    if (n === week || !weeks[n]) return
-    week = n
-    bar.innerHTML = weeks[n].querySelector("p")!.innerHTML
   }
   let queued = false
   const onScroll = () => {
@@ -53,9 +46,9 @@ export function initTimeline(main: HTMLElement) {
   const draw = async () => {
     const t = await load()
     const open = new Set([...days.querySelectorAll<HTMLElement>("details[data-id][open]")].map((el) => el.dataset.id!))
-    days.innerHTML = timelineHtml(t, __LANES__, { lane, more, open })
+    days.innerHTML = timelineHtml(t, __LANES__, { metric, lane, more, open })
     for (const b of head.querySelectorAll<HTMLElement>("[data-lane]")) b.setAttribute("aria-pressed", String(Number(b.dataset.lane) === lane))
-    if (bar) bar.hidden = lane !== null || !t.days[0]?.week
+    if (bar) bar.hidden = lane !== null
   }
 
   head.addEventListener("submit", (e) => {
@@ -87,6 +80,8 @@ export function initTimeline(main: HTMLElement) {
       }, () => { location.href = "/build-log" })
       return
     }
+    const tab = t?.closest<HTMLElement>("[data-metric]")
+    if (tab) return void load().then((data) => change(data, tab.dataset.metric as Metric), () => {})
     const link = t?.closest<HTMLAnchorElement>("a[data-zoom]")
     if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
       e.preventDefault()
@@ -97,6 +92,47 @@ export function initTimeline(main: HTMLElement) {
   // Have the rest of the timeline at hand before anyone reaches for it.
   if ("requestIdleCallback" in w) w.requestIdleCallback(() => void load().catch(() => {}), { timeout: 3000 })
   else setTimeout(() => void load().catch(() => {}), 1000)
+
+  // ---------- the graph ----------
+
+  // Lines move from one shape to the next, and start from where they are if you switch again midway.
+  const graphRows = () => [...days.querySelectorAll<HTMLElement>("[data-row]")].map((el) => ({ el, row: Number(el.dataset.row) }))
+  let shape: number[][] | undefined, frame = 0
+  function change(t: Timeline, next: Metric) {
+    if (next === metric) return
+    const from = shape ?? ridges(t.graph, metric), to = ridges(t.graph, next), began = performance.now()
+    const length = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420
+    metric = next
+    for (const b of days!.querySelectorAll<HTMLElement>("[data-metric]")) b.setAttribute("aria-pressed", String(b.dataset.metric === metric))
+    for (const el of days!.querySelectorAll<HTMLElement>("[data-day]")) el.setAttribute("aria-label", dayLabel(t, __LANES__, metric, Number(el.dataset.day)))
+    numbers(t)
+    cancelAnimationFrame(frame)
+    const step = (now: number) => {
+      const p = length ? Math.min(1, Math.max(0, now - began) / length) : 1, e = 1 - (1 - p) ** 4
+      const at = from.map((row, i) => row.map((h, j) => h + (to[i][j] - h) * e))
+      for (const { el, row } of graphRows()) {
+        el.querySelector(".rf")!.setAttribute("d", ridgeFill(at[row]))
+        el.querySelector(".rl")!.setAttribute("d", ridgePath(t.graph, row, at[row]))
+      }
+      shape = p < 1 ? at : undefined
+      if (p < 1) frame = requestAnimationFrame(step)
+    }
+    step(began)
+  }
+
+  // Pointing at a day shows its numbers in place of the totals.
+  let day: number | undefined
+  const numbers = (t: Timeline) => {
+    for (const { el, row } of graphRows()) el.querySelector("b")!.textContent = rowTotal(t.graph, metric, row, day)
+  }
+  const point = (e: Event) => {
+    const on = e.type === "pointerleave" || e.type === "focusout" || !(e.target instanceof Element) ? null : e.target.closest<HTMLElement>("[data-day]")
+    const next = on ? Number(on.dataset.day) : undefined
+    if (next === day) return
+    day = next
+    void load().then(numbers, () => {})
+  }
+  for (const type of ["pointerover", "pointerleave", "focusin", "focusout"]) days.addEventListener(type, point)
 
   // ---------- pictures ----------
 
