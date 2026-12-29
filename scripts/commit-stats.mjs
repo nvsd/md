@@ -448,12 +448,15 @@ if (EXTRA_EMAILS.length) {
   authorFilters.push({ emails: EXTRA_EMAILS });
 }
 
-// History older than its repository came from another one. When that history carries pull request numbers,
-// the ledger already has those pull requests from where they were merged, so the commits would count twice.
-const fromPullRequest = (message) => /^Merge pull request #\d+|^[^\n]*\(#\d+\)\s*(\n|$)/.test(message || "");
+// History older than its repository came from another one, and the ledger already has the pull requests
+// merged there. So a squashed pull request in it would count twice. Where pull requests were merged with
+// a merge commit, their own commits sit in the history too and can't be told apart, so none of it counts.
+const isSquash = (message) => /^[^\n]*\(#\d+\)\s*(\n|$)/.test(message || "");
+const isPullMerge = (message) => /^Merge pull request #\d+/.test(message || "");
 function importedShas(commits, createdAt) {
   const before = commits.filter((c) => createdAt && c.committedDate < createdAt);
-  return new Set(before.some((c) => fromPullRequest(c.message)) ? before.map((c) => c.oid) : []);
+  const mixed = before.some((c) => isPullMerge(c.message));
+  return new Set(before.filter((c) => mixed || isSquash(c.message)).map((c) => c.oid));
 }
 
 for (const repo of repos) {
