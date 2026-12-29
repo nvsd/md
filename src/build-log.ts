@@ -1,26 +1,25 @@
 // What /build-log shows for each project, and the names its charts use.
 import type { Picture } from "./timeline";
 
-/** One look a project has had. `label` says what it is, in a few words. */
+/** How a project looks. `label` says what it is, in a few words. */
 type Look = Picture & { label: string };
-/**
- * Only pictures listed here appear on /build-log. `now` is the current look, and `before` holds the looks that led
- * to it, newest first, so early work never shows up without what it became.
- */
-type ProjectPage = { name: string; about: string; now?: Look; before?: Look[] };
+/** Only pictures listed here appear on /build-log. `now` is the newest look, and older ones come off. */
+type ProjectPage = { name: string; about: string; now?: Look };
 
 const img = (src: string, width: number, height: number, alt: string, label: string, dark?: string): Look =>
   ({ src: `/img/${src}`, ...(dark ? { dark: `/img/${dark}` } : {}), width, height, alt, label });
+
+/** The film at the top: ten silent seconds of the newest work. Its files carry a content hash in their names. */
+export const FILM = {
+  src: "/film/build-log.50f6b959.mp4", poster: "/img/build-log/film-poster.3dfc2a9d.webp", width: 1920, height: 1080,
+  alt: "Typing a new issue and dragging cards across a board in BuildWithFriends, then a person and an AI agent moving things in the same window with Doomed",
+};
 
 export const PROJECTS: ProjectPage[] = [
   {
     name: "BuildWithFriends",
     about: "A shared place for friends and AI agents to plan, build, and talk.",
-    now: img("build-log/buildwithfriends-mac-light.30f2960b.webp", 1280, 768, "A project chat next to its list of threads, with sample data", "The Mac app", "build-log/buildwithfriends-mac-dark.4611dd51.webp"),
-    before: [
-      img("build-log/buildwithfriends-web-after.606ac45e.webp", 960, 600, "A dark web app with a sidebar, a chat, and a board of cards", "The web app, redesigned"),
-      img("build-log/buildwithfriends-web-before.7ba73c3f.webp", 960, 600, "An older web app with purple buttons and three columns of settings", "The web app before that"),
-    ],
+    now: img("build-log/buildwithfriends-issues.a1387955.webp", 1280, 773, "Issues from three sample projects in one dark list, grouped by status", "Issues in the Mac app"),
   },
   { name: "Vein", about: "Checks and merges code from many AI agents at once." },
   {
@@ -32,7 +31,6 @@ export const PROJECTS: ProjectPage[] = [
     name: "ManyAve",
     about: "Dues, mail, and records for neighborhood associations.",
     now: img("timeline/manyave-dues-light.c24d11fc.webp", 1280, 800, "A sample association’s dues by street, with who has paid", "Dues", "timeline/manyave-dues-dark.6e679417.webp"),
-    before: [img("build-log/manyave-dues-before.987db855.webp", 960, 540, "An older dues page with a row of buttons above a short table", "Dues before the redesign")],
   },
   {
     name: "Shhh",
@@ -43,14 +41,12 @@ export const PROJECTS: ProjectPage[] = [
     name: "zack.md",
     about: "This site.",
     now: img("timeline/timeline-light.7f9b31d0.webp", 1280, 800, "One colored line per project, with branches to sessions, commits, and pictures", "The homepage as a timeline", "timeline/timeline-dark.7a38f8ed.webp"),
-    before: [img("timeline/file-list.00fe0429.webp", 1280, 800, "Folders and files in one striped table with dates and visits", "The homepage as a file list")],
   },
   { name: "Geyser", about: "Streams games from a Windows computer to a Mac." },
   {
     name: "Institute",
     about: "Turns a book or topic into narrated lessons.",
     now: img("build-log/institute-player.6d99fa32.webp", 1280, 875, "A lesson with an animated diagram and a caption under it", "The lesson player"),
-    before: [img("build-log/institute-player-before.da314b45.webp", 960, 656, "An older lesson player with more buttons and a faint diagram", "The first player")],
   },
   {
     name: "Open Games",

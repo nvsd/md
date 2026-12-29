@@ -21,7 +21,7 @@ import {
   activityChartsHtml, activityStripHtml, audienceSplitHtml, languageBarsHtml, relativeTime,
   renderStatsTerminal, weeklyToPoints, yearlyToPoints,
 } from "./charts";
-import { PROJECTS, stackOf, tidyName } from "./build-log";
+import { FILM, PROJECTS, stackOf, tidyName } from "./build-log";
 import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
 import { handleMcp } from "./mcp";
 import { findMovedOrSuggestion, searchDocs, type SearchDoc } from "./search";
@@ -679,6 +679,7 @@ export default {
         return Response.redirect(`${url.origin}${path === "/work" ? "/build-log" : "/metadata"}${url.search}`, 301);
       }
       if (isRead && path === "/metadata") return statsResponse(req, url, env, ctx);
+      if (isRead && path.startsWith("/film/")) return filmResponse(req, env);
       if (isRead && path === "/build-log") return workResponse(req, url, env, ctx);
       if (isRead && path === "/agents/bundle.md") return agentsBundleResponse(req, url, env, ctx);
       if ((path === "/review" || path.startsWith("/review/")) && hasReview(env)) {
@@ -1345,12 +1346,40 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     : `<p class="lede">No sessions matched that filter. <a href="/build-log">Show everything</a></p>`;
 
   const page = layout("build-log", `<h1 class="visually-hidden">Build log</h1>
-${filterNote}
+${filterNote || filmHtml()}
 ${sections}
 ${tech || kind || project || model ? "" : `<h2 class="mhead">Across all sessions</h2>
 ${workTelemetryLine(cards)}`}
 <section class="facets" aria-label="Filter by">${facets}</section>`, { heading: false });
   return htmlReply(req, page, { cache: "public, max-age=30, stale-while-revalidate=120", vary: "Accept, User-Agent" });
+}
+
+// Plays by itself without sound. The script stops it for people who ask for less motion.
+const filmHtml = () =>
+  `<video class="film" src="${FILM.src}" poster="${FILM.poster}" width="${FILM.width}" height="${FILM.height}" aria-label="${esc(FILM.alt)}" autoplay muted loop playsinline controls></video>`;
+
+// Safari only plays a film it can ask for in pieces, and static assets always send the whole file.
+async function filmResponse(req: Request, env: Env): Promise<Response> {
+  const res = await env.ASSETS.fetch(new Request(req.url));
+  if (!res.ok) return res;
+  const headers = new Headers(res.headers);
+  headers.set("accept-ranges", "bytes");
+  headers.set("cache-control", "public, max-age=31536000, immutable");
+  const body = await res.arrayBuffer(), size = body.byteLength;
+  const send = (part: ArrayBuffer | null, status: number, length: number) => {
+    headers.set("content-length", String(length));
+    return new Response(req.method === "HEAD" ? null : part, { status, headers });
+  };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "");
+  if (!m || (!m[1] && !m[2])) return send(body, 200, size);
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (start > end) {
+    headers.set("content-range", `bytes */${size}`);
+    return send(null, 416, 0);
+  }
+  headers.set("content-range", `bytes ${start}-${end}/${size}`);
+  return send(body.slice(start, end + 1), 206, end - start + 1);
 }
 
 type ProjectLog = { name: string; about?: string; cards: Card[] };
@@ -1370,30 +1399,26 @@ function byProject(cards: Card[]): ProjectLog[] {
     .map(([name, cs]) => ({ name, about: PROJECTS.find((p) => p.name === name)?.about, cards: cs }));
 }
 
-// One project: what it is, how it looks now and what it looked like before, then its sessions.
+// One project: what it is, how it looks now, then its sessions.
 function projectSection({ name, about, cards }: ProjectLog, filtered: boolean): string {
   const SHOWN = filtered ? 20 : 5;
   const look = PROJECTS.find((p) => p.name === name);
-  const color = SITE.lanes.find((l) => l.name === name)?.color;
   const url = projectUrl(name);
   const first = shortDate(cards[cards.length - 1].date), last = shortDate(cards[0].date);
-  const picture = (g: NonNullable<typeof look>["now"], now: boolean) => {
-    if (!g) return "";
-    const dark = g.dark ? `<source srcset="${esc(g.dark)}" media="(prefers-color-scheme: dark)">` : "";
-    return `<li${now ? "" : ` class="was"`}><p>${esc(g.label)}<span>${now ? "now" : "before"}</span></p><a href="${esc(g.src)}" aria-label="${esc(`Open picture: ${g.alt}`)}"><picture>${dark}<img src="${esc(g.src)}" width="${g.width}" height="${g.height}" alt="${esc(g.alt)}" loading="lazy" decoding="async"></picture></a></li>`;
-  };
-  const looks = look?.now
-    ? `<ol class="looks">${picture(look.now, true)}${(look.before ?? []).map((g) => picture(g, false)).join("")}</ol>`
+  const g = look?.now;
+  const dark = g?.dark ? `<source srcset="${esc(g.dark)}" media="(prefers-color-scheme: dark)">` : "";
+  const picture = g
+    ? `<figure class="look"><figcaption>${esc(g.label)}</figcaption><a href="${esc(g.src)}" aria-label="${esc(`Open picture: ${g.alt}`)}"><picture>${dark}<img src="${esc(g.src)}" width="${g.width}" height="${g.height}" alt="${esc(g.alt)}" loading="lazy" decoding="async"></picture></a></figure>`
     : "";
   const shown = cards.slice(0, SHOWN), rest = cards.slice(SHOWN);
   const more = rest.length
     ? `<details class="later"><summary class="more">show ${rest.length} more<span class="arr" aria-hidden="true">→</span></summary><ol class="log">${rest.map(workEntry).join("")}</ol></details>`
     : "";
-  return `<section class="proj"${color ? ` style="--pc:${esc(color)}"` : ""}><header><h2>${esc(name)}</h2>${
+  return `<section class="proj"><header><h2>${esc(name)}</h2>${
     url ? `<a href="${esc(url)}" rel="noopener">${esc(shortProjectLinkLabel(url))}</a>` : ""
   }<span class="when">${cards.length} ${cards.length === 1 ? "session" : "sessions"}, ${first === last ? last : `${first} to ${last}`}</span></header>${
     about ? `<p class="about">${esc(about)}</p>` : ""
-  }${looks}<ol class="log">${shown.map(workEntry).join("")}</ol>${more}</section>`;
+  }${picture}<ol class="log">${shown.map(workEntry).join("")}</ol>${more}</section>`;
 }
 
 function projectUrl(name?: string): string | undefined {
