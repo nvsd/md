@@ -381,6 +381,7 @@ const REPOS_QUERY = `
           nameWithOwner
           isFork
           isEmpty
+          createdAt
           pushedAt
           primaryLanguage { name }
         }
@@ -400,6 +401,7 @@ const HISTORY_QUERY = `
               pageInfo { hasNextPage endCursor }
               nodes {
                 oid
+                message
                 committedDate
                 additions
                 deletions
@@ -446,12 +448,21 @@ if (EXTRA_EMAILS.length) {
   authorFilters.push({ emails: EXTRA_EMAILS });
 }
 
+// History older than its repository came from another one. When that history carries pull request numbers,
+// the ledger already has those pull requests from where they were merged, so the commits would count twice.
+const fromPullRequest = (message) => /^Merge pull request #\d+|^[^\n]*\(#\d+\)\s*(\n|$)/.test(message || "");
+function importedShas(commits, createdAt) {
+  const before = commits.filter((c) => createdAt && c.committedDate < createdAt);
+  return new Set(before.some((c) => fromPullRequest(c.message)) ? before.map((c) => c.oid) : []);
+}
+
 for (const repo of repos) {
   const [owner, name] = repo.nameWithOwner.split("/");
   const repoHash = hashRepo(repo.nameWithOwner);
   const language = repo.primaryLanguage?.name || null;
   const seenInRepo = new Set();
 
+  const history = [];
   for (const author of authorFilters) {
     let histCursor = null;
     while (true) {
@@ -473,52 +484,56 @@ for (const repo of repos) {
       for (const c of hist.nodes || []) {
         if (!c?.oid || seenInRepo.has(c.oid)) continue;
         seenInRepo.add(c.oid);
-
-        // Skip merge commits (2+ parents)
-        if ((c.parents?.totalCount || 0) > 1) continue;
-
-        // Skip commits already counted via a merged PR authored by this user (and prune any stray webhook row)
-        const inOwnMergedPr = (c.associatedPullRequests?.nodes || []).some(
-          (p) => p?.merged && p.author?.login?.toLowerCase() === login.toLowerCase(),
-        );
-        if (inOwnMergedPr) {
-          await queuePruneSha(c.oid);
-          continue;
-        }
-
-        let additions = Number(c.additions) || 0;
-        let deletions = Number(c.deletions) || 0;
-
-        // Fetch per-file diff to filter out lockfiles/generated noise on non-trivial direct commits.
-        if (additions + deletions > 200) {
-          const detail = await ghRest(`/repos/${owner}/${name}/commits/${c.oid}`);
-          if (Array.isArray(detail.body?.files)) {
-            const filtered = sumFilteredFiles(
-              detail.body.files.map((f) => ({
-                path: f.filename || "",
-                additions: f.additions || 0,
-                deletions: f.deletions || 0,
-              })),
-            );
-            additions = filtered.additions;
-            deletions = filtered.deletions;
-          }
-        }
-
-        await queueCommit({
-          sha: c.oid,
-          repoHash,
-          committedAt: c.committedDate,
-          additions,
-          deletions,
-          language,
-          source: sourceTag,
-        });
+        history.push(c);
       }
 
       if (!hist.pageInfo?.hasNextPage || !hist.pageInfo.endCursor) break;
       histCursor = hist.pageInfo.endCursor;
     }
+  }
+
+  const imported = importedShas(history, repo.createdAt);
+  for (const c of history) {
+    // Skip merge commits (2+ parents)
+    if ((c.parents?.totalCount || 0) > 1) continue;
+
+    // Skip commits already counted via a merged PR authored by this user (and prune any stray webhook row)
+    const inOwnMergedPr = (c.associatedPullRequests?.nodes || []).some(
+      (p) => p?.merged && p.author?.login?.toLowerCase() === login.toLowerCase(),
+    );
+    if (inOwnMergedPr || imported.has(c.oid)) {
+      await queuePruneSha(c.oid);
+      continue;
+    }
+
+    let additions = Number(c.additions) || 0;
+    let deletions = Number(c.deletions) || 0;
+
+    // Fetch per-file diff to filter out lockfiles/generated noise on non-trivial direct commits.
+    if (additions + deletions > 200) {
+      const detail = await ghRest(`/repos/${owner}/${name}/commits/${c.oid}`);
+      if (Array.isArray(detail.body?.files)) {
+        const filtered = sumFilteredFiles(
+          detail.body.files.map((f) => ({
+            path: f.filename || "",
+            additions: f.additions || 0,
+            deletions: f.deletions || 0,
+          })),
+        );
+        additions = filtered.additions;
+        deletions = filtered.deletions;
+      }
+    }
+
+    await queueCommit({
+      sha: c.oid,
+      repoHash,
+      committedAt: c.committedDate,
+      additions,
+      deletions,
+      language,
+      source: sourceTag,
+    });
   }
 }
 
