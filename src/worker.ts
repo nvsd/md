@@ -21,6 +21,7 @@ import {
   activityChartsHtml, activityStripHtml, audienceSplitHtml, languageBarsHtml, relativeTime,
   renderStatsTerminal, weeklyToPoints, yearlyToPoints,
 } from "./charts";
+import { PROJECTS, stackOf, tidyName } from "./build-log";
 import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
 import { handleMcp } from "./mcp";
 import { findMovedOrSuggestion, searchDocs, type SearchDoc } from "./search";
@@ -41,7 +42,6 @@ export { Stats };
 interface Env {
   ASSETS: Fetcher;
   WORK?: KVNamespace;
-  MEDIA?: R2Bucket;
   ACCESS_TEAM_DOMAIN?: string; // e.g. team.cloudflareaccess.com
   ACCESS_AUD?: string; // Application Audience tag of the Access app for /review
   GITHUB_TOKEN?: string; // fine-grained, read-only Contents on the worklog repo
@@ -667,7 +667,6 @@ export default {
       }
       if (path === "/visit") return countVisit(req, env, ctx, url);
       if (path === "/api/visits") return visitsApi(req, ctx);
-      if (isRead && path.startsWith("/media/")) return mediaResponse(req, env, path.slice("/media/".length));
       if (isRead && path === "/api/timeline") return timelineResponse(req, env, ctx, url);
       if (path === "/api/presence") return presenceApi(req, env, ctx);
       if (path === "/api/stats/summary") return statsSummary(req, ctx);
@@ -1056,123 +1055,6 @@ async function decisions(env: WorkEnv): Promise<Map<string, Decision>> {
   return out;
 }
 
-type WorkGroupMedia = { key: string; kind: "image" | "video"; role?: string; caption?: string };
-type WorkGroup = {
-  id: string; title: string; date_range?: string;
-  phases?: string[]; proofs?: string[]; gains?: string[];
-  metrics?: { label: string; value: string }[];
-  media?: WorkGroupMedia[];
-  card_ids?: string[];
-};
-type ProjectGroups = { project: string; updated?: string; groups: WorkGroup[] };
-type PublicGroupsBlob = { at: number; shas: Record<string, string>; projects: ProjectGroups[] };
-
-const PUBLIC_GROUPS_KEY = "public_groups_v1";
-let publicGroupsCache: { at: number; projects: ProjectGroups[] } | undefined;
-let publicGroupsInflight: Promise<ProjectGroups[]> | undefined;
-
-// Pictures taken off the site. The files stay in storage, so removing a key here brings one back.
-const HIDDEN_MEDIA = new Set([
-  "2f4d991526e9.jpg", "1e98b2151263.png", "8e98b6774b53.png", "a13f9332254f.png",
-  "098d16233a36.png", "348f6d8ca9a7.png", "92e9f525de4c.png", "7b9ed1ddc068.png",
-]);
-
-async function mediaResponse(req: Request, env: Env, key: string): Promise<Response> {
-  if (!env.MEDIA || HIDDEN_MEDIA.has(key.toLowerCase()) || !/^[0-9a-f]{12}\.(?:png|jpe?g|webp|gif|mp4|webm)$/i.test(key)) {
-    return new Response("Not found", { status: 404 });
-  }
-  const rangeHeader = req.headers.get("range");
-  let range: R2Range | undefined;
-  if (rangeHeader) {
-    const m = rangeHeader.match(/^bytes=(\d+)-(\d*)$/);
-    if (m) {
-      const offset = Number(m[1]);
-      range = m[2] ? { offset, length: Number(m[2]) - offset + 1 } : { offset };
-    }
-  }
-  const obj = req.method === "HEAD" ? await env.MEDIA.head(key) : await env.MEDIA.get(key, range ? { range } : undefined);
-  if (!obj) return new Response("Not found", { status: 404 });
-  const headers = new Headers();
-  obj.writeHttpMetadata(headers);
-  headers.set("etag", obj.httpEtag);
-  headers.set("accept-ranges", "bytes");
-  headers.set("cache-control", "public, max-age=31536000, immutable");
-  if (req.method === "HEAD") {
-    headers.set("content-length", String(obj.size));
-    return new Response(null, { status: 200, headers });
-  }
-  const body = (obj as R2ObjectBody).body;
-  if (range && "offset" in range) {
-    const start = range.offset;
-    const len = range.length !== undefined ? Math.min(range.length, obj.size - start) : obj.size - start;
-    const end = start + len - 1;
-    headers.set("content-range", `bytes ${start}-${end}/${obj.size}`);
-    headers.set("content-length", String(len));
-    return new Response(body, { status: 206, headers });
-  }
-  headers.set("content-length", String(obj.size));
-  return new Response(body, { status: 200, headers });
-}
-
-async function syncPublicGroups(env: Env, existing?: PublicGroupsBlob | null): Promise<ProjectGroups[]> {
-  if (publicGroupsInflight) return publicGroupsInflight;
-  publicGroupsInflight = (async () => {
-    try {
-      if (!hasRepo(env)) return existing?.projects ?? [];
-      const res = await gh(env, "/git/trees/main?recursive=1");
-      if (!res.ok) return existing?.projects ?? [];
-      const { tree } = (await res.json()) as { tree: { path: string; type: string; sha: string }[] };
-      const refs = tree.filter((t) => t.type === "blob" && /^groups\/[a-z0-9-]+\.json$/i.test(t.path));
-      const prevMap = new Map<string, ProjectGroups>((existing?.projects ?? []).map((p) => [p.project.toLowerCase(), p]));
-      const prevShas = existing?.shas ?? {};
-      const nextProjects: ProjectGroups[] = [];
-      const nextShas: Record<string, string> = {};
-      for (const ref of refs) {
-        const slug = ref.path.slice("groups/".length, -".json".length).toLowerCase();
-        const cached = prevMap.get(slug);
-        if (cached && prevShas[ref.path] === ref.sha) {
-          nextProjects.push(cached);
-          nextShas[ref.path] = ref.sha;
-          continue;
-        }
-        const raw = await gh(env, `/contents/${ref.path}?ref=main`, "application/vnd.github.raw+json");
-        if (!raw.ok) continue;
-        const parsed = (await raw.json()) as ProjectGroups;
-        if (parsed?.project && Array.isArray(parsed.groups)) {
-          nextProjects.push(parsed);
-          nextShas[ref.path] = ref.sha;
-        }
-      }
-      publicGroupsCache = { at: Date.now(), projects: nextProjects };
-      if (hasWork(env)) {
-        await env.WORK.put(PUBLIC_GROUPS_KEY, JSON.stringify({ at: Date.now(), shas: nextShas, projects: nextProjects } satisfies PublicGroupsBlob)).catch(() => {});
-      }
-      return nextProjects;
-    } catch (err) {
-      console.error("public groups", err);
-      return existing?.projects ?? publicGroupsCache?.projects ?? [];
-    }
-  })().finally(() => { publicGroupsInflight = undefined; });
-  return publicGroupsInflight;
-}
-
-async function publicGroups(env: Env, ctx?: ExecutionContext): Promise<ProjectGroups[]> {
-  if (publicGroupsCache) {
-    if (ctx && Date.now() - publicGroupsCache.at > CARDS_TTL_MS) ctx.waitUntil(syncPublicGroups(env));
-    return publicGroupsCache.projects;
-  }
-  if (hasWork(env)) {
-    const kv = await env.WORK.get<PublicGroupsBlob>(PUBLIC_GROUPS_KEY, "json").catch(() => null);
-    if (kv?.projects?.length) {
-      publicGroupsCache = { at: Date.now(), projects: kv.projects };
-      if (ctx && Date.now() - kv.at > PUBLIC_CARDS_KV_TTL_MS) ctx.waitUntil(syncPublicGroups(env, kv));
-      return kv.projects;
-    }
-    return syncPublicGroups(env, kv);
-  }
-  return syncPublicGroups(env, null);
-}
-
 const approved = (env: WorkEnv): Promise<Card[]> => env.WORK.get<Card[]>(APPROVED_KEY, "json").then((v) => v ?? []);
 
 const PUBLIC_CARDS_KEY = "public_cards_v1";
@@ -1369,8 +1251,8 @@ function workTelemetryLine(cards: Card[]): string {
 }
 
 async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const [all, allGroups] = await Promise.all([publicCards(env, ctx), publicGroups(env, ctx)]);
-  const tech = (url.searchParams.get("tech") ?? "").trim().slice(0, 64);
+  const all = await publicCards(env, ctx);
+  const tech = tidyName((url.searchParams.get("tech") ?? "").slice(0, 64));
   const kind = (url.searchParams.get("kind") ?? "").trim().slice(0, 64);
   const project = (url.searchParams.get("project") ?? "").trim().slice(0, 64);
   const model = (url.searchParams.get("model") ?? "").trim().slice(0, 64);
@@ -1381,8 +1263,8 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     if (pLow && (c.project ?? "").toLowerCase() !== pLow) return false;
     if (mLow && !(c.source?.models ?? []).some((m) => m.toLowerCase() === mLow)) return false;
     if (tLow) {
-      const stack = [...(c.skills ?? []), ...(c.languages ?? []), ...(c.libraries ?? []), ...(c.tools ?? [])];
-      if (!stack.some((s) => s.toLowerCase() === tLow)) return false;
+      const { languages, libraries, tools } = stackOf(c);
+      if (![...(c.skills ?? []), ...languages, ...libraries, ...tools].some((s) => s.toLowerCase() === tLow)) return false;
     }
     return true;
   });
@@ -1391,12 +1273,17 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     const lines = [`# Build log`, ""];
     if (tech || kind || project || model) lines.push(`Filter: ${[tech && `tech=${tech}`, kind && `kind=${kind}`, project && `project=${project}`, model && `model=${model}`].filter(Boolean).join(", ")}`, "");
     lines.push(`${cards.length} of ${all.length} sessions`, "");
-    for (const c of cards.slice(0, 50)) {
-      const pUrl = projectUrl(c.project);
-      const projLabel = c.project ? (pUrl ? `[${c.project}](${pUrl})` : c.project) : "";
-      lines.push(`- **${c.title}** (${c.date}${projLabel ? ` · ${projLabel}` : ""} · ${c.kind})`);
-      const lead = c.takeaway || c.summary || c.result || "";
-      if (lead) lines.push(`  ${lead}`);
+    for (const { name, about, cards: cs } of byProject(cards)) {
+      const link = projectUrl(name);
+      lines.push(`## ${link ? `[${name}](${link})` : name}`, "", ...(about ? [about, ""] : []));
+      for (const c of cs.slice(0, project ? 100 : 10)) {
+        lines.push(`- **${c.title}** (${c.date} · ${c.kind})`);
+        const lead = c.takeaway || c.summary || c.result || "";
+        if (lead) lines.push(`  ${lead}`);
+      }
+      const rest = cs.length - (project ? 100 : 10);
+      if (rest > 0) lines.push(`- ${rest} more${project ? "" : `: ${SITE.origin}/build-log?project=${encodeURIComponent(name)}`}`);
+      lines.push("");
     }
     return mdReply(req, lines.join("\n") + "\n", {
       contentType: isTerminalClient(req) ? "text/plain; charset=utf-8" : "text/markdown; charset=utf-8",
@@ -1405,7 +1292,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
   }
 
   if (!all.length) {
-    return htmlReply(req, layout("build-log", `<h1 class="ftitle">build-log/</h1><p class="lede">Nothing here yet.</p>`, { heading: false }), { cache: "public, max-age=30, stale-while-revalidate=60", vary: "Accept, User-Agent" });
+    return htmlReply(req, layout("build-log", `<h1 class="visually-hidden">Build log</h1><p class="lede">Nothing here yet.</p>`, { heading: false }), { cache: "public, max-age=30, stale-while-revalidate=60", vary: "Accept, User-Agent" });
   }
 
   const tally = (pick: (c: Card) => string[] | undefined) => {
@@ -1417,15 +1304,16 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
   // six on a wide screen and four on a phone, and the rest behind a native disclosure. Every row filters.
   const TOP = 6, PHONE_TOP = 4;
   const facetDefs = [
-    { name: "projects", param: "project", active: pLow, items: tally((c) => (c.project ? [c.project] : [])) },
     { name: "skills", param: "tech", active: tLow, items: tally((c) => c.skills) },
-    { name: "languages", param: "tech", active: tLow, items: tally((c) => c.languages) },
-    { name: "libraries", param: "tech", active: tLow, items: tally((c) => c.libraries) },
-    { name: "tools", param: "tech", active: tLow, items: tally((c) => c.tools) },
+    { name: "languages", param: "tech", active: tLow, items: tally((c) => stackOf(c).languages) },
+    { name: "libraries", param: "tech", active: tLow, items: tally((c) => stackOf(c).libraries) },
+    { name: "tools", param: "tech", active: tLow, items: tally((c) => stackOf(c).tools) },
     { name: "LLMs", param: "model", active: mLow, items: tally((c) => c.source?.models) },
   ];
   const facets = facetDefs
-    .map(({ name, param, active, items }) => {
+    .map(({ name, param, active, items: every }) => {
+      // Something used once says little, so it stays out unless it's the filter.
+      const items = every.filter(([n, c]) => c > 1 || n.toLowerCase() === active);
       if (!items.length) return "";
       const max = items[0][1];
       const row = ([n, c]: [string, number], i: number) => {
@@ -1452,55 +1340,60 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     ? `<p class="filtered">Showing ${cards.length} of ${all.length} with <b>${esc(tech || kind || project || model)}</b>${projExtHtml}<a href="/build-log">Clear</a></p>`
     : "";
 
-  const byMonth = new Map<string, Card[]>();
-  for (const c of cards) {
-    const m = c.date.slice(0, 7);
-    byMonth.set(m, [...(byMonth.get(m) ?? []), c]);
-  }
-  // Ten newest entries per month, then the rest behind "show more", like the folders on the homepage.
-  // An even count keeps the stripes in step across the two lists.
-  const SHOWN = 10;
-  const timeline = cards.length
-    ? [...byMonth].map(([m, cs]) => {
-        const first = cs.slice(0, SHOWN), rest = cs.slice(SHOWN);
-        const later = rest.length
-          ? `<details class="later"><summary class="more">show ${rest.length} more<span class="arr" aria-hidden="true">→</span></summary><ol class="log">${rest.map(workEntry).join("")}</ol></details>`
-          : "";
-        return `<section class="month"><h2 class="mhead">${monthName(m)}<span>${cs.length}</span></h2><ol class="log">${first.map(workEntry).join("")}</ol>${later}</section>`;
-      }).join("")
+  const sections = cards.length
+    ? byProject(cards).map((p) => projectSection(p, cards.length !== all.length)).join("")
     : `<p class="lede">No sessions matched that filter. <a href="/build-log">Show everything</a></p>`;
 
-  const matchingGroups = (!tech && !kind && !model)
-    ? allGroups.filter((pg) => !pLow || pg.project.toLowerCase() === pLow)
-    : [];
-  const groupsHtml = matchingGroups.length
-    ? `<section class="wgroups" aria-label="Visual highlights">${matchingGroups.map((pg) => {
-        const pUrl = projectUrl(pg.project);
-        const headLink = pUrl ? ` <a class="wproj-ext" href="${esc(pUrl)}" rel="noopener">${esc(shortProjectLinkLabel(pUrl))} ↗</a>` : "";
-        return `<h2 class="mhead">${esc(pg.project)} visuals &amp; milestones${headLink}<span>${pg.groups.length}</span></h2>` +
-          pg.groups.map((g) => {
-            const tags = [...(g.gains ?? []), ...(g.proofs ?? [])].map((t) => `<span class="wtag">${esc(t)}</span>`).join("");
-            const metrics = (g.metrics ?? []).map((m) => `<span class="wstat"><b>${esc(m.value)}</b> ${esc(m.label)}</span>`).join("");
-            const media = (g.media ?? []).filter((m) => !HIDDEN_MEDIA.has(m.key)).map((m) => {
-              const src = `/media/${encodeURIComponent(m.key)}`;
-              const el = m.kind === "video"
-                ? `<video src="${src}" autoplay loop muted playsinline controls preload="metadata"></video>`
-                : `<img src="${src}" alt="${esc(m.caption ?? g.title)}" loading="lazy">`;
-              return `<figure>${el}${m.caption ? `<figcaption>${esc(m.caption)}</figcaption>` : ""}</figure>`;
-            }).join("");
-            return `<article class="wgroup"><div class="wg-head"><h3>${esc(g.title)}</h3>${g.date_range ? `<span class="wg-date">${esc(g.date_range)}</span>` : ""}</div>${tags ? `<div class="wtags">${tags}</div>` : ""}${metrics ? `<div class="wmetrics">${metrics}</div>` : ""}${media ? `<div class="wmedia">${media}</div>` : ""}</article>`;
-          }).join("");
-      }).join("")}</section>`
-    : "";
-
-  const page = layout("build-log", `<h1 class="ftitle">build-log/</h1>
-<h2 class="mhead first">Across all sessions</h2>
-${workTelemetryLine(cards)}
-<section class="facets" aria-label="Filter by">${facets}</section>
+  const page = layout("build-log", `<h1 class="visually-hidden">Build log</h1>
 ${filterNote}
-${groupsHtml}
-${timeline}`, { heading: false });
+${sections}
+${tech || kind || project || model ? "" : `<h2 class="mhead">Across all sessions</h2>
+${workTelemetryLine(cards)}`}
+<section class="facets" aria-label="Filter by">${facets}</section>`, { heading: false });
   return htmlReply(req, page, { cache: "public, max-age=30, stale-while-revalidate=120", vary: "Accept, User-Agent" });
+}
+
+type ProjectLog = { name: string; about?: string; cards: Card[] };
+const OTHER = "Everything else";
+
+// Sessions grouped by project: the ones on the homepage timeline first, then smaller ones, each most recently
+// worked on first. Anything else goes last.
+function byProject(cards: Card[]): ProjectLog[] {
+  const groups = new Map<string, Card[]>();
+  for (const c of cards) {
+    const name = PROJECTS.find((p) => p.name === c.project)?.name ?? OTHER;
+    groups.set(name, [...(groups.get(name) ?? []), c]);
+  }
+  const rank = (name: string) => (name === OTHER ? 2 : SITE.lanes.some((l) => l.name === name) ? 0 : 1);
+  return [...groups]
+    .sort(([a, x], [b, y]) => rank(a) - rank(b) || compareCardsDesc(x[0], y[0]))
+    .map(([name, cs]) => ({ name, about: PROJECTS.find((p) => p.name === name)?.about, cards: cs }));
+}
+
+// One project: what it is, how it looks now and what it looked like before, then its sessions.
+function projectSection({ name, about, cards }: ProjectLog, filtered: boolean): string {
+  const SHOWN = filtered ? 20 : 5;
+  const look = PROJECTS.find((p) => p.name === name);
+  const color = SITE.lanes.find((l) => l.name === name)?.color;
+  const url = projectUrl(name);
+  const first = shortDate(cards[cards.length - 1].date), last = shortDate(cards[0].date);
+  const picture = (g: NonNullable<typeof look>["now"], now: boolean) => {
+    if (!g) return "";
+    const dark = g.dark ? `<source srcset="${esc(g.dark)}" media="(prefers-color-scheme: dark)">` : "";
+    return `<li${now ? "" : ` class="was"`}><p>${esc(g.label)}<span>${now ? "now" : "before"}</span></p><a href="${esc(g.src)}" aria-label="${esc(`Open picture: ${g.alt}`)}"><picture>${dark}<img src="${esc(g.src)}" width="${g.width}" height="${g.height}" alt="${esc(g.alt)}" loading="lazy" decoding="async"></picture></a></li>`;
+  };
+  const looks = look?.now
+    ? `<ol class="looks">${picture(look.now, true)}${(look.before ?? []).map((g) => picture(g, false)).join("")}</ol>`
+    : "";
+  const shown = cards.slice(0, SHOWN), rest = cards.slice(SHOWN);
+  const more = rest.length
+    ? `<details class="later"><summary class="more">show ${rest.length} more<span class="arr" aria-hidden="true">→</span></summary><ol class="log">${rest.map(workEntry).join("")}</ol></details>`
+    : "";
+  return `<section class="proj"${color ? ` style="--pc:${esc(color)}"` : ""}><header><h2>${esc(name)}</h2>${
+    url ? `<a href="${esc(url)}" rel="noopener">${esc(shortProjectLinkLabel(url))}</a>` : ""
+  }<span class="when">${cards.length} ${cards.length === 1 ? "session" : "sessions"}, ${first === last ? last : `${first} to ${last}`}</span></header>${
+    about ? `<p class="about">${esc(about)}</p>` : ""
+  }${looks}<ol class="log">${shown.map(workEntry).join("")}</ol>${more}</section>`;
 }
 
 function projectUrl(name?: string): string | undefined {
@@ -1520,26 +1413,19 @@ function shortProjectLinkLabel(href: string): string {
   }
 }
 
-// One session on /build-log: its title and date, where it happened, what came of it, and the skills it used.
+// One session on /build-log: a title and date on one line, which opens to say what came of it.
 function workEntry(c: Card): string {
-  const link = (param: string, value?: string) =>
-    value ? `<a href="/build-log?${param}=${encodeURIComponent(value)}">${esc(value)}</a>` : "";
-  const pUrl = projectUrl(c.project);
   const s = c.source;
   const secs = s?.active_seconds ?? s?.duration_seconds;
-  const meta = [
-    link("project", c.project),
-    pUrl ? `<a href="${esc(pUrl)}" rel="noopener" title="${esc(`${c.project} (${shortProjectLinkLabel(pUrl)})`)}">${esc(shortProjectLinkLabel(pUrl))} ↗</a>` : "",
-    link("kind", c.kind),
-    s?.app ? `<span>${esc(s.app)}</span>` : "",
-    secs !== undefined ? `<span>${esc(formatDuration(secs))}</span>` : "",
-  ].filter(Boolean).join(` <span class="sep" aria-hidden="true">·</span> `);
+  // Under "Everything else", the project still needs naming.
+  const project = c.project && !PROJECTS.some((p) => p.name === c.project) ? c.project : "";
+  const meta = [project, c.kind, s?.app, secs !== undefined ? formatDuration(secs) : ""].filter(Boolean).join(" · ");
   const text = c.takeaway || c.result || c.summary || "";
-  const short = shortDate(c.date);
   const skills = c.skills?.length
     ? `<p class="tags">${c.skills.map((x) => `<a href="/build-log?tech=${encodeURIComponent(x)}">${esc(x)}</a>`).join("")}</p>`
     : "";
-  return `<li class="entry"><div class="ehead"><h3>${esc(c.title)}</h3><time class="n" datetime="${esc(c.date)}"${short ? ` data-s="${esc(short)}"` : ""}>${esc(c.date)}</time></div>${meta ? `<p class="emeta">${meta}</p>` : ""}${text ? `<p class="etext">${esc(text)}</p>` : ""}${skills}</li>`;
+  return `<li><details class="entry"><summary><h3>${esc(c.title)}</h3><time datetime="${esc(c.date)}">${esc(shortDate(c.date))}</time></summary><div class="ebody">${
+    text ? `<p class="etext">${esc(text)}</p>` : ""}<p class="emeta">${esc(meta)}</p>${skills}</div></details></li>`;
 }
 
 function shortDate(iso: string): string {
@@ -1816,9 +1702,4 @@ function layout(title: string, body: string, opts: { noindex?: boolean; heading?
     crumbs: `${crumbUp("/", SITE.host)}${crumbHere(slug, true)}`,
     mainClass: wide ? "page" : "plainpage",
   });
-}
-
-function monthName(ym: string): string {
-  const [y, m] = ym.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 }
