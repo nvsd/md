@@ -261,15 +261,16 @@ export const firstOpen = (t: Timeline): string[] => {
 // ---------- the graph ----------
 
 /** How tall the busiest hour is drawn, in pixels, and how many hours each one spreads to either side. */
-const PEAK = 64, SPREAD = 1.6;
-const KERNEL = Array.from({ length: 11 }, (_, i) => Math.exp(-(((i - 5) / SPREAD) ** 2) / 2));
+const PEAK = 64, SPREAD = 1.4, REACH = 7;
+const KERNEL = Array.from({ length: REACH * 2 + 1 }, (_, i) => Math.exp(-(((i - REACH) / SPREAD) ** 2) / 2));
 
-/** Every row's height hour by hour, all on one scale so projects can be compared. */
+/** Every row's height hour by hour, all on one scale so projects can be compared. It is the
+    square root of the number, so one burst of a hundred commits doesn't flatten everything else. */
 export function ridges(g: Graph, metric: Metric): number[][] {
   const smooth = g.rows[metric].map((row) => row.slice(0, g.now + 1).map((_, at) =>
-    KERNEL.reduce((sum, k, i) => sum + k * (row[at + i - 5] ?? 0), 0)));
+    KERNEL.reduce((sum, k, i) => sum + k * (row[at + i - REACH] ?? 0), 0)));
   const top = Math.max(...smooth.flat()) || 1;
-  return smooth.map((row) => row.map((v) => (v / top) * PEAK));
+  return smooth.map((row) => row.map((v) => Math.sqrt(v / top) * PEAK));
 }
 const points = (heights: number[]) => heights.map((h, i) => `${i + .5} ${r1(PEAK - h)}`);
 export const ridgeFill = (heights: number[]) => `M0 ${PEAK}L${points(heights).join("L")}V${PEAK}Z`;
@@ -280,9 +281,8 @@ export function ridgePath(g: Graph, row: number, heights: number[]): string {
   const running = worked.length > 0 && g.now - worked[worked.length - 1] <= QUIET * 24;
   const on = (at: number) => {
     const before = worked.findLast((h) => h <= at), after = worked.find((h) => h >= at);
-    if (before !== undefined && after !== undefined) return after - before <= QUIET * 24;
-    if (running) return true;
-    return Math.min(at - (before ?? -Infinity), (after ?? Infinity) - at) <= 5;
+    if (Math.min(at - (before ?? -Infinity), (after ?? Infinity) - at) <= REACH) return true;
+    return before !== undefined && after !== undefined ? after - before <= QUIET * 24 : running;
   };
   let pen = running, path = running ? `M0 ${PEAK}` : "";
   points(heights).forEach((p, at) => {

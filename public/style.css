@@ -824,8 +824,8 @@ html:has(dialog[open]) { overflow: hidden; }
   }
   .hd[data-bar] :is(.flt.swipe, .wb) { visibility: visible; opacity: 1; }
   .wk p { gap: 0 10px; } .wk.top p { visibility: visible; }
-  .gr { --rh: 40px; --vw: 48px; } .gt { gap: 0 16px; & button { min-height: 40px; } }
-  .rg { & .rn { right: auto; left: 0; top: calc(var(--y) + 2px); z-index: 1; font-size: .6875rem; line-height: 1rem; color: var(--mu); } }
+  .gr { --rh: 44px; --vw: 48px; } .gt { gap: 0 16px; & button { min-height: 40px; } }
+  .rg { & .rn { right: auto; left: 0; top: calc(var(--y) + 2px); z-index: 1; font-size: .6875rem; line-height: 1rem; color: var(--mu); text-shadow: 0 0 2px var(--bg), 0 0 2px var(--bg), 0 0 3px var(--bg), 0 0 4px var(--bg); } }
   .gd .wd { display: none; }
   .day { scroll-margin-top: 116px; display: block; }
   .day h2 { position: static; display: grid; grid-template-columns: var(--lc) auto 1fr; margin: 0; padding: 0; & .ln { display: block; } & .dt { padding: 14px 10px 4px 0; } & .m { padding-top: 15px; } }
