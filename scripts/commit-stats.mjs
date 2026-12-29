@@ -373,6 +373,7 @@ const REPOS_QUERY = `
         first: 100
         after: $after
         affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+        ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
         orderBy: { field: PUSHED_AT, direction: DESC }
       ) {
         pageInfo { hasNextPage endCursor }
@@ -418,6 +419,9 @@ const HISTORY_QUERY = `
   }
 `;
 
+// Commits can reach the default branch days after they were made, so look back over the homepage's whole window.
+const directSinceIso = sinceIso && new Date(Math.min(Date.parse(sinceIso), Date.parse(runStartedAt) - 8 * 86_400_000)).toISOString();
+
 const repos = [];
 let repoCursor = null;
 while (true) {
@@ -427,7 +431,7 @@ while (true) {
   let reachedCutoff = false;
   for (const r of conn.nodes || []) {
     if (!r?.nameWithOwner || r.isEmpty || r.isFork) continue;
-    if (sinceIso && r.pushedAt && r.pushedAt < sinceIso) {
+    if (directSinceIso && r.pushedAt && r.pushedAt < directSinceIso) {
       reachedCutoff = true;
       break;
     }
@@ -457,7 +461,7 @@ for (const repo of repos) {
           owner,
           name,
           after: histCursor,
-          since: sinceIso,
+          since: directSinceIso,
           author,
         });
       } catch {
