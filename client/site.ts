@@ -37,12 +37,13 @@ if (visitCells.length) {
   })
 }
 
-// ---------- film ----------
+// ---------- films ----------
 
-const film = $<HTMLVideoElement>("video.film")
-if (film && w.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  film.autoplay = false
-  film.pause()
+if (w.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  for (const film of d.querySelectorAll<HTMLVideoElement>("video[autoplay]")) {
+    film.autoplay = false
+    film.pause()
+  }
 }
 
 // ---------- history folder state & Esc back ----------

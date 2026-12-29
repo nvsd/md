@@ -21,7 +21,7 @@ import {
   activityChartsHtml, activityStripHtml, audienceSplitHtml, languageBarsHtml, relativeTime,
   renderStatsTerminal, weeklyToPoints, yearlyToPoints,
 } from "./charts";
-import { FILM, PROJECTS, stackOf, tidyName } from "./build-log";
+import { PROJECTS, stackOf, tidyName } from "./build-log";
 import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
 import { handleMcp } from "./mcp";
 import { findMovedOrSuggestion, searchDocs, type SearchDoc } from "./search";
@@ -1346,17 +1346,13 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
     : `<p class="lede">No sessions matched that filter. <a href="/build-log">Show everything</a></p>`;
 
   const page = layout("build-log", `<h1 class="visually-hidden">Build log</h1>
-${filterNote || filmHtml()}
+${filterNote}
 ${sections}
 ${tech || kind || project || model ? "" : `<h2 class="mhead">Across all sessions</h2>
 ${workTelemetryLine(cards)}`}
 <section class="facets" aria-label="Filter by">${facets}</section>`, { heading: false });
   return htmlReply(req, page, { cache: "public, max-age=30, stale-while-revalidate=120", vary: "Accept, User-Agent" });
 }
-
-// Plays by itself without sound. The script stops it for people who ask for less motion.
-const filmHtml = () =>
-  `<video class="film" src="${FILM.src}" poster="${FILM.poster}" width="${FILM.width}" height="${FILM.height}" aria-label="${esc(FILM.alt)}" autoplay muted loop playsinline controls></video>`;
 
 // Safari only plays a film it can ask for in pieces, and static assets always send the whole file.
 async function filmResponse(req: Request, env: Env): Promise<Response> {
@@ -1406,10 +1402,15 @@ function projectSection({ name, about, cards }: ProjectLog, filtered: boolean): 
   const url = projectUrl(name);
   const first = shortDate(cards[cards.length - 1].date), last = shortDate(cards[0].date);
   const g = look?.now;
-  const dark = g?.dark ? `<source srcset="${esc(g.dark)}" media="(prefers-color-scheme: dark)">` : "";
-  const picture = g
-    ? `<figure class="look"><figcaption>${esc(g.label)}</figcaption><a href="${esc(g.src)}" aria-label="${esc(`Open picture: ${g.alt}`)}"><picture>${dark}<img src="${esc(g.src)}" width="${g.width}" height="${g.height}" alt="${esc(g.alt)}" loading="lazy" decoding="async"></picture></a></figure>`
-    : "";
+  let view = "";
+  if (g && "poster" in g) {
+    // Plays by itself without sound. The script stops it for people who ask for less motion.
+    view = `<video src="${esc(g.src)}" poster="${esc(g.poster)}" width="1920" height="1080" aria-label="${esc(g.alt)}" autoplay muted loop playsinline controls></video>`;
+  } else if (g) {
+    const dark = g.dark ? `<source srcset="${esc(g.dark)}" media="(prefers-color-scheme: dark)">` : "";
+    view = `<a href="${esc(g.src)}" aria-label="${esc(`Open picture: ${g.alt}`)}"><picture>${dark}<img src="${esc(g.src)}" width="${g.width}" height="${g.height}" alt="${esc(g.alt)}" loading="lazy" decoding="async"></picture></a>`;
+  }
+  const picture = g ? `<figure class="look"><figcaption>${esc(g.label)}</figcaption>${view}</figure>` : "";
   const shown = cards.slice(0, SHOWN), rest = cards.slice(SHOWN);
   const more = rest.length
     ? `<details class="later"><summary class="more">show ${rest.length} more<span class="arr" aria-hidden="true">→</span></summary><ol class="log">${rest.map(workEntry).join("")}</ol></details>`

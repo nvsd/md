@@ -396,11 +396,10 @@ main.page { font-size: var(--text-sm); }
 .proj > :is(header, .about) + .log { margin-top: 14px; }
 .about { color: var(--mu); line-height: 1.55; text-wrap: pretty; }
 
-.film { display: block; width: 100%; height: auto; margin-top: 12px; border-radius: var(--r-lg); background: #000; }
 .look { margin: 20px 0 24px; }
 .look figcaption { margin-bottom: 8px; line-height: 1.25rem; }
-.look a { display: block; border-radius: var(--r-lg); overflow: hidden; outline: 1px solid var(--line); }
-.look img { display: block; width: 100%; height: auto; }
+.look :is(a, video) { display: block; border-radius: var(--r-lg); overflow: hidden; outline: 1px solid var(--line); }
+.look :is(img, video) { display: block; width: 100%; height: auto; }
 
 /* A session is one line until you open it. */
 .log { list-style: none; }
