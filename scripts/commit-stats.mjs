@@ -391,13 +391,13 @@ const REPOS_QUERY = `
 `;
 
 const HISTORY_QUERY = `
-  query($owner: String!, $name: String!, $after: String, $since: GitTimestamp, $author: CommitAuthor) {
+  query($owner: String!, $name: String!, $first: Int!, $after: String, $since: GitTimestamp, $author: CommitAuthor) {
     rateLimit { remaining resetAt cost }
     repository(owner: $owner, name: $name) {
       defaultBranchRef {
         target {
           ... on Commit {
-            history(first: 100, after: $after, since: $since, author: $author) {
+            history(first: $first, after: $after, since: $since, author: $author) {
               pageInfo { hasNextPage endCursor }
               nodes {
                 oid
@@ -474,22 +474,30 @@ for (const repo of repos) {
   const history = [];
   for (const author of authorFilters) {
     let histCursor = null;
+    let size = 100;
     while (true) {
       let data;
       try {
         data = await ghGraphql(HISTORY_QUERY, {
           owner,
           name,
+          first: size,
           after: histCursor,
           since: directSinceIso,
           author,
         });
       } catch {
+        // GitHub gives up on a page whose commits are very large, so ask for fewer at a time.
+        if (size > 5) {
+          size = Math.ceil(size / 4);
+          continue;
+        }
         console.warn("One repository's history could not be read to the end.");
         break;
       }
       const hist = data.repository?.defaultBranchRef?.target?.history;
       if (!hist) break;
+      size = Math.min(100, size * 2);
 
       for (const c of hist.nodes || []) {
         if (!c?.oid || seenInRepo.has(c.oid)) continue;
