@@ -47,8 +47,8 @@ export const PROJECTS: ProjectPage[] = [
   },
   { name: "Geyser", about: "Streams games from a Windows computer to a Mac." },
   {
-    name: "Institute",
-    about: "Turns a book or topic into narrated lessons.",
+    name: "Curiosity",
+    about: "Turns a book or topic into narrated lessons. Inspired by my experience with effect.institute and the impact it’s had on my ability to learn.",
     now: img("build-log/institute-player.6d99fa32.webp", 1280, 875, "A lesson with an animated diagram and a caption under it", "The lesson player"),
   },
   {
@@ -81,6 +81,11 @@ const BELONGS: Record<string, List> = {
   MCP: "tools", Stripe: "tools", Lob: "tools", Sentry: "tools", PostHog: "tools", OpenCode: "tools",
   "Cloudflare Durable Objects": "tools",
 };
+// Sessions still call Curiosity by its first name.
+const renamed = (_key: string, value: unknown) => (typeof value === "string" ? value.replace(/\bInstitute\b/g, "Curiosity") : value);
+/** A session with every project under the name it has now. */
+export const withCurrentNames = <T>(card: T): T => JSON.parse(JSON.stringify(card, renamed)) as T;
+
 // Zack's own projects aren't libraries or tools.
 const OWN = new Set(PROJECTS.map((p) => p.name.toLowerCase()));
 
