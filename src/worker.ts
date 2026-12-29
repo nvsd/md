@@ -1071,8 +1071,14 @@ const PUBLIC_GROUPS_KEY = "public_groups_v1";
 let publicGroupsCache: { at: number; projects: ProjectGroups[] } | undefined;
 let publicGroupsInflight: Promise<ProjectGroups[]> | undefined;
 
+// Pictures taken off the site. The files stay in storage, so removing a key here brings one back.
+const HIDDEN_MEDIA = new Set([
+  "2f4d991526e9.jpg", "1e98b2151263.png", "8e98b6774b53.png", "a13f9332254f.png",
+  "098d16233a36.png", "348f6d8ca9a7.png", "92e9f525de4c.png", "7b9ed1ddc068.png",
+]);
+
 async function mediaResponse(req: Request, env: Env, key: string): Promise<Response> {
-  if (!env.MEDIA || !/^[0-9a-f]{12}\.(?:png|jpe?g|webp|gif|mp4|webm)$/i.test(key)) {
+  if (!env.MEDIA || HIDDEN_MEDIA.has(key.toLowerCase()) || !/^[0-9a-f]{12}\.(?:png|jpe?g|webp|gif|mp4|webm)$/i.test(key)) {
     return new Response("Not found", { status: 404 });
   }
   const rangeHeader = req.headers.get("range");
@@ -1475,7 +1481,7 @@ async function workResponse(req: Request, url: URL, env: Env, ctx: ExecutionCont
           pg.groups.map((g) => {
             const tags = [...(g.gains ?? []), ...(g.proofs ?? [])].map((t) => `<span class="wtag">${esc(t)}</span>`).join("");
             const metrics = (g.metrics ?? []).map((m) => `<span class="wstat"><b>${esc(m.value)}</b> ${esc(m.label)}</span>`).join("");
-            const media = (g.media ?? []).map((m) => {
+            const media = (g.media ?? []).filter((m) => !HIDDEN_MEDIA.has(m.key)).map((m) => {
               const src = `/media/${encodeURIComponent(m.key)}`;
               const el = m.kind === "video"
                 ? `<video src="${src}" autoplay loop muted playsinline controls preload="metadata"></video>`
