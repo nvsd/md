@@ -1,13 +1,13 @@
 {
   "updated": "2026-12-29",
-  "cursor": "2026-12-29T07:37:12.648Z",
+  "cursor": "2026-12-29T09:50:23.705Z",
   "totals": {
-    "commits": 70456,
-    "additions": 11878476,
-    "deletions": 6716986,
-    "net": 5161490,
-    "projects": 69,
-    "activeWeeks": 59,
+    "commits": 65115,
+    "additions": 8827539,
+    "deletions": 5200914,
+    "net": 3626625,
+    "projects": 59,
+    "activeWeeks": 58,
     "firstYear": 2020
   },
   "years": [
@@ -25,36 +25,32 @@
     },
     {
       "year": 2025,
-      "commits": 530,
-      "additions": 306199,
-      "deletions": 113567
+      "commits": 453,
+      "additions": 205064,
+      "deletions": 55814
     },
     {
       "year": 2026,
-      "commits": 69923,
-      "additions": 11572275,
-      "deletions": 6603417
+      "commits": 64659,
+      "additions": 8622473,
+      "deletions": 5145098
     }
   ],
   "languages": [
     {
       "name": "TypeScript",
-      "projects": 46
+      "projects": 41
     },
     {
       "name": "Rust",
-      "projects": 7
-    },
-    {
-      "name": "JavaScript",
-      "projects": 3
+      "projects": 6
     },
     {
       "name": "Swift",
       "projects": 3
     },
     {
-      "name": "Shell",
+      "name": "JavaScript",
       "projects": 2
     },
     {
@@ -68,13 +64,17 @@
     {
       "name": "Python",
       "projects": 1
+    },
+    {
+      "name": "Shell",
+      "projects": 1
     }
   ],
   "pullRequests": {
     "totals": {
       "opened": 8928,
-      "merged": 8871,
-      "open": 7,
+      "merged": 8875,
+      "open": 10,
       "reviewed": 13,
       "issues": 555
     },
@@ -96,15 +96,15 @@
       },
       {
         "year": 2026,
-        "opened": 8845,
-        "merged": 8845
+        "opened": 8849,
+        "merged": 8849
       }
     ]
   },
   "coverage": {
     "source": "ledger",
-    "prs": 8871,
-    "directCommits": 6288,
-    "backfilledAt": "2026-12-29T08:24:12.753Z"
+    "prs": 8875,
+    "directCommits": 941,
+    "backfilledAt": "2026-12-29T10:21:45.447Z"
   }
 }
