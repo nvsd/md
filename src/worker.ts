@@ -21,7 +21,7 @@ import {
   activityChartsHtml, activityStripHtml, audienceSplitHtml, languageBarsHtml, relativeTime,
   renderStatsTerminal, weeklyToPoints, yearlyToPoints,
 } from "./charts";
-import { PROJECTS, stackOf, tidyName } from "./build-log";
+import { PROJECTS, stackOf, tidyName, withCurrentNames } from "./build-log";
 import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
 import { handleMcp } from "./mcp";
 import { findMovedOrSuggestion, searchDocs, type SearchDoc } from "./search";
@@ -1141,6 +1141,10 @@ async function syncPublicCards(env: Env, existing?: PublicCardsBlob | null): Pro
 }
 
 async function publicCards(env: Env, ctx?: ExecutionContext): Promise<Card[]> {
+  return (await loadPublicCards(env, ctx)).map(withCurrentNames);
+}
+
+async function loadPublicCards(env: Env, ctx?: ExecutionContext): Promise<Card[]> {
   if (publicCardsCache) {
     if (ctx && Date.now() - publicCardsCache.at > CARDS_TTL_MS) ctx.waitUntil(syncPublicCards(env));
     return publicCardsCache.cards;
