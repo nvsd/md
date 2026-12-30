@@ -580,6 +580,8 @@ async function show(pointer: string) {
 
 // ---- totals
 
+// `null` means the online record doesn't say.
+type Online = { chats: number; first: string; last: string; turns: number | null; toolCalls: number | null; tokens: number };
 type Entry = { app: App; chat: 0 | 1; first: string; last: string; turns: number; toolCalls: number; tokens: number };
 
 async function totals(dir: string) {
@@ -628,10 +630,15 @@ async function totals(dir: string) {
 
   const all = entries.map(([, e]) => e);
   const sum = (list: Entry[], k: "chat" | "turns" | "toolCalls" | "tokens") => list.reduce((n, e) => n + e[k], 0);
+  // Chats that ran only online never reach these logs. They're counted by hand in usage-online.json,
+  // which leaves out any that also ran on this computer.
+  const online = Object.values(readJson<Record<string, Online>>(join(dir, "usage-online.json"), {}));
+  const add = (k: "chats" | "turns" | "toolCalls" | "tokens") => online.reduce((n, o) => n + (o[k] ?? 0), 0);
   const usage = {
-    since: all.reduce((d, e) => (e.first < d ? e.first : d), "9999"),
-    until: chicago.format(Math.max(...all.map((e) => Date.parse(e.last)))),
-    chats: sum(all, "chat"), turns: sum(all, "turns"), toolCalls: sum(all, "toolCalls"), tokens: sum(all, "tokens"),
+    since: [...all, ...online].reduce((d, e) => (e.first < d ? e.first : d), "9999"),
+    until: [chicago.format(Math.max(...all.map((e) => Date.parse(e.last)))), ...online.map((o) => o.last)].reduce((a, b) => (a > b ? a : b)),
+    chats: sum(all, "chat") + add("chats"), turns: sum(all, "turns") + add("turns"),
+    toolCalls: sum(all, "toolCalls") + add("toolCalls"), tokens: sum(all, "tokens") + add("tokens"),
   };
   writeJson(join(dir, "usage.json"), usage);
   console.log(JSON.stringify(usage, null, 2));

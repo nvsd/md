@@ -1,6 +1,7 @@
-// Chats with AI, counted every night from the logs on one computer. The count lives in the private
+// Chats with AI, counted every night from the logs on one computer, plus chats that ran only online,
+// which are counted by hand and miss some turns and every tool call. The count lives in the private
 // repository beside the cards, and the numbers below stand in until the Worker has read it.
-// Other computers and chats that ran only in the cloud aren't in here. Tokens include cached reads.
+// Other computers aren't in here. Tokens include cached reads.
 export type Usage = { since: string; until: string; chats: number; turns: number; toolCalls: number; tokens: number };
 
 export const USAGE: Usage = {
