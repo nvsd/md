@@ -1,12 +1,12 @@
 {
-  "updated": "2026-12-29",
-  "cursor": "2026-12-29T20:50:30.703Z",
+  "updated": "2026-12-30",
+  "cursor": "2026-12-30T20:18:28.072Z",
   "totals": {
-    "commits": 65934,
-    "additions": 9622612,
-    "deletions": 5594447,
-    "net": 4028165,
-    "projects": 60,
+    "commits": 66060,
+    "additions": 9676505,
+    "deletions": 5617520,
+    "net": 4058985,
+    "projects": 61,
     "activeWeeks": 58,
     "firstYear": 2020
   },
@@ -31,9 +31,9 @@
     },
     {
       "year": 2026,
-      "commits": 65478,
-      "additions": 9417546,
-      "deletions": 5538631
+      "commits": 65604,
+      "additions": 9471439,
+      "deletions": 5561704
     }
   ],
   "languages": [
@@ -47,7 +47,7 @@
     },
     {
       "name": "Swift",
-      "projects": 3
+      "projects": 4
     },
     {
       "name": "JavaScript",
@@ -73,8 +73,8 @@
   "pullRequests": {
     "totals": {
       "opened": 8928,
-      "merged": 8878,
-      "open": 9,
+      "merged": 8913,
+      "open": 11,
       "reviewed": 13,
       "issues": 555
     },
@@ -96,15 +96,15 @@
       },
       {
         "year": 2026,
-        "opened": 8852,
-        "merged": 8852
+        "opened": 8887,
+        "merged": 8887
       }
     ]
   },
   "coverage": {
     "source": "ledger",
-    "prs": 8878,
-    "directCommits": 1752,
+    "prs": 8913,
+    "directCommits": 1793,
     "backfilledAt": "2026-12-29T11:43:22.894Z"
   }
 }
