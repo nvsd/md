@@ -54,7 +54,6 @@ export const PROJECTS: ProjectPage[] = [
   {
     name: "Open Games",
     about: "A game store and launcher that takes no cut.",
-    now: img("build-log/open-games-store.45e725f0.webp", 1280, 800, "A store page with a featured game and a row of others", "The store"),
   },
 ];
 
