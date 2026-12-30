@@ -2,7 +2,7 @@
 import type { SiteConfig } from "./shared";
 import type { Shot } from "./timeline";
 export const SCRIPT = "/js/site.b036585dd7.js";
-export const STYLE = "/css/style.631b2ab52b.css";
+export const STYLE = "/css/style.ea82e425af.css";
 export const SITE: SiteConfig = {
   "name": "Zack Novosad",
   "host": "zack.md",
@@ -34,6 +34,10 @@ export const SITE: SiteConfig = {
     {
       "name": "Vein",
       "url": "https://zack.md/build-log?project=Vein"
+    },
+    {
+      "name": "Curiosity",
+      "url": "https://zack.md/curiosity/"
     }
   ],
   "lanes": [
