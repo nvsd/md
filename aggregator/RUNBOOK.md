@@ -64,14 +64,15 @@ filled in:
 >   owner, phone numbers, secrets, keys, tokens or their values, secret
 >   variable names, internal hostnames or URLs, file paths under a home
 >   directory, account, vault, customer or tenant names, IDs, commit SHAs,
->   PR numbers, prices or revenue, security weaknesses, health, money,
+>   PR numbers, prices or revenue, security weaknesses, missing or broken
+>   production settings, how secrets are set up, health, money, politics,
 >   relationships, or anything about job hunting.
 > - Name the project. Map the repository to its public name with
 >   `WORKLOG/config.json` `projects`. For a repository that is not mapped, use
 >   its product name if the chat makes it clear, otherwise leave `project`
 >   out. Never write "Private project". Naming a project is fine. Never quote
 >   its source code, file contents, or internal identifiers.
-> - Return `skip` for chats that are personal, trivial (no real work),
+> - Return `skip` for chats that are personal, political, trivial (no real work),
 >   mostly secret or credential handling, or a run of this scan. Keep the
 >   reason short and generic, with no names or details.
 > - Cards cover any kind of AI conversation (engineering, product, design,
