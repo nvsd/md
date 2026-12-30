@@ -147,7 +147,6 @@ export function navBar(crumbs: string, site: SiteConfig, canonical = ""): string
   const here = (path: string) => (canonical.replace(/\/$/, "").endsWith(path) ? ` aria-current="page"` : "");
   const internal = [
     `<a href="/build-log"${here("/build-log")}>build-log</a>`,
-    `<a href="/curiosity/">curiosity</a>`,
     ...(site.hasStats ? [`<a href="/metadata"${here("/metadata")}>metadata</a>`] : []),
   ];
   // Known profiles show their own logo, drawn in the text color; anything else stays a word.

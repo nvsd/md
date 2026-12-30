@@ -722,8 +722,7 @@ export default {
         return Response.redirect(`${url.origin}${path === "/work" ? "/build-log" : "/metadata"}${url.search}`, 301);
       }
       if (isRead && path === "/metadata") return statsResponse(req, url, env, ctx);
-      // Sounds need parts of a file too, or Safari won't play them.
-      if (isRead && (path.startsWith("/film/") || /^\/curiosity\/media\/.+\.mp3$/.test(path))) return filmResponse(req, env);
+      if (isRead && path.startsWith("/film/")) return filmResponse(req, env);
       if (isRead && path === "/build-log") return workResponse(req, url, env, ctx);
       if (isRead && path === "/agents/bundle.md") return agentsBundleResponse(req, url, env, ctx);
       if ((path === "/review" || path.startsWith("/review/")) && hasReview(env)) {
@@ -1481,8 +1480,6 @@ function shortProjectLinkLabel(href: string): string {
     const u = new URL(href);
     const path = u.pathname.replace(/^\/+|\/+$/g, "");
     if (u.hostname === "github.com" && path) return path;
-    // A project that lives on this site says where.
-    if (u.hostname === SITE.host && path && !u.search) return `${u.hostname}/${path}`;
     return u.hostname.replace(/^www\./, "");
   } catch {
     return href;
