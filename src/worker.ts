@@ -1515,7 +1515,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
   const body = `<h1 class="ftitle">metadata/</h1>
 ${pBadge ? `<p class="presence">${pBadge}</p>` : ""}
 <ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li><li><b>${fmt(summary.totals.projects)}</b> projects</li><li><b>${fmt(summary.totals.activeWeeks)}</b> active weeks</li></ul>
-<h2 class="mhead">Chats with AI<span>${USAGE.since} to ${USAGE.until}</span></h2>
+<h2 class="mhead">Chats with AI<span>${USAGE.dates}</span></h2>
 ${usageHtml}
 <h2 class="mhead">${weekly.length >= 3 ? `Recent activity<span>last ${weekly.length} weeks</span>` : "Activity by year"}</h2>
 ${chartSvg}
