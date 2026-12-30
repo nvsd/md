@@ -163,6 +163,12 @@ It writes `usage.json`, which the homepage reads, and `usage-ledger.json`,
 which keeps the counts of every chat under a hashed id. The ledger keeps the
 totals from falling when an app deletes old logs. Never edit either by hand.
 
+Chats that ran only online, such as project threads in the cloud, never reach
+these logs. `usage-online.json` holds counts for them, one entry per project,
+and `totals` adds it in. Leave that file as it is during the nightly run. When
+someone recounts a project, replace its entry, leave out threads that ran on
+this computer, and use `null` for a number the online record doesn't give.
+
 - A chat is a main session. Subagents add their tool calls and tokens to the
   chat that started them.
 - A turn is a message someone typed. Tool results, system messages, and
