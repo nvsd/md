@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { esc, isoDate, splitFrontMatter, crumbUp, crumbHere, searchForm, renderPage } from "../src/shared.ts";
-import { usageHtml } from "../src/usage.ts";
+import { USAGE, usageHtml } from "../src/usage.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const pub = join(root, "public");
@@ -342,7 +342,7 @@ const statsPath = join(pub, "stats.json");
 const stats = hasStats ? JSON.parse(readFileSync(statsPath, "utf8")) : null;
 // Until the totals have been counted the header simply has no stats line.
 const statsLine = stats
-	? `<a class="stats-link" href="/metadata"><ul class="stats" data-stats><li><b>${n(stats.totals.commits)}</b> commits</li><li><b>${n(stats.pullRequests?.totals?.merged ?? 0)}</b> pull requests merged</li><li class="diff"><span class="add" title="lines added">+${n(stats.totals.additions)}</span> <span class="del" title="lines removed">−${n(stats.totals.deletions)}</span></li></ul>${usageHtml}</a>`
+	? `<a class="stats-link" href="/metadata"><ul class="stats" data-stats><li><b>${n(stats.totals.commits)}</b> commits</li><li><b>${n(stats.pullRequests?.totals?.merged ?? 0)}</b> pull requests merged</li><li class="diff"><span class="add" title="lines added">+${n(stats.totals.additions)}</span> <span class="del" title="lines removed">−${n(stats.totals.deletions)}</span></li></ul>${usageHtml(USAGE)}</a>`
 	: "";
 
 function renderAvatar(avatar) {
