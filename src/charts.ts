@@ -1,5 +1,6 @@
 // Minimal server-rendered SVG multi-axis charts and terminal bar charts.
 // Zero JS, zero external libraries, adapts to light and dark via CSS variables.
+import { USAGE, usageText } from "./usage";
 import { esc } from "./shared";
 import type { PresenceState, StatsSummary, WeeklyPoint } from "./stats";
 
@@ -224,6 +225,7 @@ export function renderStatsTerminal(
     `${bold(host + "/metadata")}  ${presence.online ? green("● online now") : dim(`○ last shipped ${relativeTime(presence.lastShippedAt) || "recently"}`)}`,
     "",
     `${bold(summary.totals.commits.toLocaleString("en-US"))} commits · ${bold(summary.pullRequests.totals.merged.toLocaleString("en-US"))} PRs merged · ${green("+" + summary.totals.additions.toLocaleString("en-US"))} ${red("−" + summary.totals.deletions.toLocaleString("en-US"))} · ${summary.totals.projects} projects`,
+    `${usageText} ${dim(`(chats with AI since ${USAGE.since})`)}`,
     `${bold(humanVisits.toLocaleString("en-US"))} human visits · ${bold(agentReads.toLocaleString("en-US"))} agent reads`,
     "",
   ];
