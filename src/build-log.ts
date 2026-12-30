@@ -3,14 +3,14 @@ import type { Picture } from "./timeline";
 
 /** How a project looks. `label` says what it is, in a few words. */
 type Look = Picture & { label: string };
-/** Only what is listed here appears on /build-log. `now` is the newest look, as a picture or a film of that project alone. */
-type ProjectPage = { name: string; about: string; now?: Look | Film };
+/** Only what is listed here appears on /build-log. `now` is the newest look, as a picture or a film of that project alone. `feature` is a film of one part of it, shown under that. */
+type ProjectPage = { name: string; about: string; now?: Look | Film; feature?: Film };
 
 const img = (src: string, width: number, height: number, alt: string, label: string, dark?: string): Look =>
   ({ src: `/img/${src}`, ...(dark ? { dark: `/img/${dark}` } : {}), width, height, alt, label });
 
-/** A silent film of about ten seconds, 1920x1080, with a picture to show until it plays. */
-type Film = { src: string; poster: string; alt: string; label: string };
+/** A silent film, 1920 wide and 1080 tall unless `height` says otherwise, with a picture to show until it plays. `about` says what it shows, when the label isn't enough. */
+type Film = { src: string; poster: string; height?: number; alt: string; label: string; about?: string };
 
 export const PROJECTS: ProjectPage[] = [
   {
@@ -19,6 +19,11 @@ export const PROJECTS: ProjectPage[] = [
     now: {
       src: "/film/buildwithfriends.e0a3247b.mp4", poster: "/img/build-log/buildwithfriends-film.a3db2744.webp", label: "Issues in the Mac app",
       alt: "Typing a new issue, dragging cards across a board, then finishing an issue, with sample data",
+    },
+    feature: {
+      src: "/film/sync-explorer.7bdb3e89.mp4", poster: "/img/build-log/sync-explorer-film.d417b20c.webp", height: 1160, label: "Sync Explorer",
+      about: "Shows what the desktop app is syncing, live. Take it offline, watch messages wait, then see them go out. You can search the local database, but not change it. It’s only in development builds.",
+      alt: "Taking the app offline, writing a message that waits, going back online to send it, then searching the local database, with sample data",
     },
   },
   { name: "Vein", about: "Checks and merges code from many AI agents at once." },

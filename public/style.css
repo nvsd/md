@@ -398,6 +398,8 @@ main.page { font-size: var(--text-sm); }
 
 .look { margin: 20px 0 24px; }
 .look figcaption { margin-bottom: 8px; line-height: 1.25rem; }
+.look figcaption .about { margin-top: 4px; }
+.look + .look { margin-top: 40px; }
 .look :is(a, video) { display: block; border-radius: var(--r-lg); overflow: hidden; outline: 1px solid var(--line); }
 .look :is(img, video) { display: block; width: 100%; height: auto; }
 
