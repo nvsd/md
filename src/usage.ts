@@ -4,6 +4,8 @@
 export const USAGE = {
   since: "August 13, 2026",
   until: "December 29, 2026",
+  // The same dates, short enough for a heading on a phone.
+  dates: "Aug 13 to Dec 29, 2026",
   chats: 1_406,
   turns: 9_968,
   toolCalls: 426_635,
