@@ -1,7 +1,7 @@
 // Written by `bun run index`: what every page links, so the Worker's pages match the built ones.
 import type { SiteConfig } from "./shared";
 import type { Shot } from "./timeline";
-export const SCRIPT = "/js/site.77c372618f.js";
+export const SCRIPT = "/js/site.b036585dd7.js";
 export const STYLE = "/css/style.631b2ab52b.css";
 export const SITE: SiteConfig = {
   "name": "Zack Novosad",
@@ -29,18 +29,17 @@ export const SITE: SiteConfig = {
     },
     {
       "name": "Doomed",
-      "url": "https://github.com/builtbyfriends/doomed"
+      "url": "https://zack.md/build-log?project=Doomed"
     },
     {
       "name": "Vein",
-      "url": "https://github.com/builtbyfriends/vein"
+      "url": "https://zack.md/build-log?project=Vein"
     }
   ],
   "lanes": [
     {
       "name": "Doomed",
       "color": "#e8502e",
-      "repo": "builtbyfriends/doomed",
       "ledger": [
         "6f7b7b376b52c90f"
       ]
@@ -56,7 +55,6 @@ export const SITE: SiteConfig = {
     {
       "name": "Vein",
       "color": "#b91c1c",
-      "repo": "builtbyfriends/vein",
       "ledger": [
         "d0208eb3b8105c52"
       ]

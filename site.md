@@ -28,23 +28,23 @@ building:
     url: https://buildwithfriends.dev
     swatches: ["oklch(0.549 0.228 294.32)", "oklch(0.121 0.004 245.47)", "oklch(0.97 0.003 264.54)"]
   - name: Doomed
-    url: https://github.com/builtbyfriends/doomed
+    url: https://zack.md/build-log?project=Doomed
     swatches: ["#e8502e", "#0d1117", "#f0f6fc"]
   - name: Vein
-    url: https://github.com/builtbyfriends/vein
+    url: https://zack.md/build-log?project=Vein
     swatches: ["#b91c1c", "#18181b", "#f4f4f5"]
 # The lines on the homepage timeline, left to right. A repo is public, and its commits are shown too.
 # For any other project, ledger lists the hashed repository names the stats ledger counts its commits under.
 lanes:
   - name: Doomed
     color: "#e8502e"
-    repo: builtbyfriends/doomed
+    ledger: [6f7b7b376b52c90f]
   - name: BuildWithFriends
     color: oklch(0.549 0.228 294.32)
     ledger: [9155fe6dac04636b, feb9923a2f8a98e2]
   - name: Vein
     color: "#b91c1c"
-    repo: builtbyfriends/vein
+    ledger: [d0208eb3b8105c52]
   - name: Shhh
     color: oklch(0.6 0.13 235)
     repo: nvsd/shhh

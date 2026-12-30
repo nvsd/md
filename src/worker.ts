@@ -35,7 +35,7 @@ import {
   type PrRecord, type StatsDashboard, type StatsSummary,
 } from "./stats";
 import { isTerminalClient, renderTerminalIndex } from "./terminal";
-import { USAGE, usageHtml, usageText } from "./usage";
+import { parseUsage, USAGE, type Usage, usageDates, usageHtml, usageItems, usageText } from "./usage";
 import { buildTimeline, type Commit, firstOpen, type Timeline, timelineHtml, windowHtml } from "./timeline";
 
 export { Stats };
@@ -332,6 +332,44 @@ function liveStatsHtml(s?: StatsSummary): string {
   return `<li><b>${fmt(s.totals.commits)}</b> commits</li><li><b>${fmt(s.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add" title="lines added">+${fmt(s.totals.additions)}</span> <span class="del" title="lines removed">−${fmt(s.totals.deletions)}</span></li>`;
 }
 
+// ---------- chats with AI ----------
+
+const USAGE_KEY = "usage_v1";
+const USAGE_TTL_MS = 600_000;
+type UsageBlob = { at: number; usage: Usage };
+let usageCache: UsageBlob | undefined;
+let usageInflight: Promise<void> | undefined;
+
+// The nightly scan writes the count to the private repository. A count that can't be read, or that looks wrong, changes nothing.
+function syncUsage(env: Env, last: Usage): Promise<void> {
+  usageInflight ??= (async () => {
+    let usage = last;
+    try {
+      if (hasRepo(env)) {
+        const res = await gh(env, "/contents/usage.json?ref=main", "application/vnd.github.raw+json");
+        if (!res.ok) throw new Error(`GitHub usage: ${res.status}`);
+        usage = parseUsage(await res.json()) ?? last;
+      }
+    } catch (err) {
+      console.error("usage", err);
+    }
+    usageCache = { at: Date.now(), usage };
+    if (hasWork(env)) await env.WORK.put(USAGE_KEY, JSON.stringify(usageCache)).catch(() => {});
+  })().finally(() => { usageInflight = undefined; });
+  return usageInflight;
+}
+
+async function loadUsage(env: Env, ctx: ExecutionContext): Promise<Usage> {
+  if (!usageCache && hasWork(env)) {
+    const kv = await env.WORK.get<UsageBlob>(USAGE_KEY, "json").catch(() => null);
+    const usage = parseUsage(kv?.usage);
+    if (kv && usage) usageCache = { at: kv.at, usage };
+  }
+  const usage = usageCache?.usage ?? USAGE;
+  if (!usageCache || Date.now() - usageCache.at > USAGE_TTL_MS) ctx.waitUntil(syncUsage(env, usage));
+  return usage;
+}
+
 // ---------- the homepage timeline ----------
 
 const COMMITS_KEY = "commits_v1";
@@ -409,11 +447,12 @@ async function timelineResponse(req: Request, env: Env, ctx: ExecutionContext, u
 // Fill them while the page streams out, so numbers arrive with the page and never pop in.
 async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
   const isHome = url.pathname === "/" || url.pathname === "/index.html";
-  const [res, counts, dash, timeline] = await Promise.all([
+  const [res, counts, dash, timeline, usage] = await Promise.all([
     env.ASSETS.fetch(new Request(url, { method: req.method, headers: { accept: req.headers.get("accept") ?? "*/*" } })),
     loadVisits(ctx),
     SITE.hasStats ? loadDashboard(env, ctx, url.origin) : Promise.resolve(undefined),
     isHome ? loadTimeline(env, ctx, url.origin) : undefined,
+    loadUsage(env, ctx),
   ]);
   if (res.status === 404) return notFoundResponse(req, url, env);
   if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) return res;
@@ -440,6 +479,9 @@ async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: UR
     element: (el) => { el.setInnerContent(el.getAttribute("data-presence") === "short" ? presenceHtml(dash?.presence, true) : pHtml, { html: true }); },
   });
   const sHtml = liveStatsHtml(dash?.summary);
+  rw.on("[data-usage]", {
+    element: (el) => { el.setAttribute("title", `Chats with AI, ${usageDates(usage)}`); el.setInnerContent(usageItems(usage), { html: true }); },
+  });
   if (sHtml) rw.on("[data-stats]", { element: (el) => { el.setInnerContent(sHtml, { html: true }); } });
   if (timeline?.days.length) {
     const view = { metric: "commits" as const, lane: null, more: new Set<string>(), open: new Set(firstOpen(timeline)) };
@@ -1465,10 +1507,11 @@ function shortDate(iso: string): string {
 }
 
 async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const [dash, humanCounts, agentCounts] = await Promise.all([
+  const [dash, humanCounts, agentCounts, usage] = await Promise.all([
     loadDashboard(env, ctx, url.origin),
     loadVisits(ctx).then((v) => v ?? {}),
     loadAgentVisits(ctx),
+    loadUsage(env, ctx),
   ]);
   if (!dash) return htmlReply(req, layout("metadata", `<h1 class="ftitle">metadata/</h1><p class="lede">Stats haven't been counted yet.</p>`, { heading: false }), { status: 404 });
 
@@ -1478,7 +1521,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
 
   if (isTerminalClient(req)) {
     const color = !url.searchParams.has("plain") && !req.headers.has("no-color");
-    const text = renderStatsTerminal(summary, weekly, humanTotal, agentTotal, presence, SITE.host, color);
+    const text = renderStatsTerminal(summary, weekly, humanTotal, agentTotal, presence, usage, SITE.host, color);
     return new Response(req.method === "HEAD" ? null : text, {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=30", vary: "Accept, User-Agent", "content-signal": CONTENT_SIGNAL },
     });
@@ -1492,7 +1535,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
       `Commits: ${summary.totals.commits.toLocaleString("en-US")}`,
       `Pull requests merged: ${summary.pullRequests.totals.merged.toLocaleString("en-US")}`,
       `Lines: +${summary.totals.additions.toLocaleString("en-US")} / -${summary.totals.deletions.toLocaleString("en-US")}`,
-      `Chats with AI, ${USAGE.since} to ${USAGE.until}: ${usageText}`,
+      `Chats with AI, ${usageDates(usage)}: ${usageText(usage)}`,
       `Projects: ${summary.totals.projects} · Active weeks: ${summary.totals.activeWeeks}`,
       `Reads: ${humanTotal.toLocaleString("en-US")} human visits · ${agentTotal.toLocaleString("en-US")} agent reads`,
       "",
@@ -1515,8 +1558,8 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
   const body = `<h1 class="ftitle">metadata/</h1>
 ${pBadge ? `<p class="presence">${pBadge}</p>` : ""}
 <ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li><li><b>${fmt(summary.totals.projects)}</b> projects</li><li><b>${fmt(summary.totals.activeWeeks)}</b> active weeks</li></ul>
-<h2 class="mhead">Chats with AI<span>${USAGE.dates}</span></h2>
-${usageHtml}
+<h2 class="mhead">Chats with AI<span>${usageDates(usage)}</span></h2>
+${usageHtml(usage)}
 <h2 class="mhead">${weekly.length >= 3 ? `Recent activity<span>last ${weekly.length} weeks</span>` : "Activity by year"}</h2>
 ${chartSvg}
 <h2 class="mhead">Human visits vs. agent reads</h2>

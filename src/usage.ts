@@ -1,23 +1,34 @@
-// Chats with AI, counted once from the logs on one computer. Other computers, chats that ran
-// only in the cloud, and scripted runs aren't in here. Tokens include cached reads.
-// The commit job never touches these, so they move only when someone counts again.
-export const USAGE = {
-  since: "August 13, 2026",
-  until: "December 29, 2026",
-  // The same dates, short enough for a heading on a phone.
-  dates: "Aug 13 to Dec 29, 2026",
-  chats: 1_406,
-  turns: 9_968,
-  toolCalls: 426_635,
-  tokens: "68.2B",
+// Chats with AI, counted every night from the logs on one computer. The count lives in the private
+// repository beside the cards, and the numbers below stand in until the Worker has read it.
+// Other computers and chats that ran only in the cloud aren't in here. Tokens include cached reads.
+export type Usage = { since: string; until: string; chats: number; turns: number; toolCalls: number; tokens: number };
+
+export const USAGE: Usage = {
+  since: "2026-08-13", until: "2026-12-29",
+  chats: 1_406, turns: 9_968, toolCalls: 426_635, tokens: 68_200_000_000,
 };
 
-export const USAGE_COUNTS: [string, string][] = [
-  [USAGE.chats.toLocaleString("en-US"), "chats"],
-  [USAGE.turns.toLocaleString("en-US"), "turns"],
-  [USAGE.toolCalls.toLocaleString("en-US"), "tool calls"],
-  [USAGE.tokens, "tokens"],
+const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+
+// Only these six values ever leave the file, so nothing else in it can reach a page.
+export function parseUsage(raw: unknown): Usage | undefined {
+  const { since, until, chats, turns, toolCalls, tokens } = (raw ?? {}) as Record<string, unknown>;
+  if (!isDay(since) || !isDay(until) || !isCount(chats) || !isCount(turns) || !isCount(toolCalls) || !isCount(tokens)) return undefined;
+  return { since, until, chats, turns, toolCalls, tokens };
+}
+
+const day = (iso: string, year: boolean) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+export const usageDates = (u: Usage) => `${day(u.since, u.since.slice(0, 4) !== u.until.slice(0, 4))} to ${day(u.until, true)}`;
+
+const counts = (u: Usage): [string, string][] => [
+  [u.chats.toLocaleString("en-US"), "chats"],
+  [u.turns.toLocaleString("en-US"), "turns"],
+  [u.toolCalls.toLocaleString("en-US"), "tool calls"],
+  [`${(u.tokens / 1e9).toFixed(1)}B`, "tokens"],
 ];
 
-export const usageHtml = `<ul class="stats" title="Chats with AI, ${USAGE.since} to ${USAGE.until}">${USAGE_COUNTS.map(([count, what]) => `<li><b>${count}</b> ${what}</li>`).join("")}</ul>`;
-export const usageText = USAGE_COUNTS.map(([count, what]) => `${count} ${what}`).join(" · ");
+export const usageItems = (u: Usage) => counts(u).map(([count, what]) => `<li><b>${count}</b> ${what}</li>`).join("");
+export const usageHtml = (u: Usage) => `<ul class="stats" data-usage title="Chats with AI, ${usageDates(u)}">${usageItems(u)}</ul>`;
+export const usageText = (u: Usage) => counts(u).map(([count, what]) => `${count} ${what}`).join(" · ");
