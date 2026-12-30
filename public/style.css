@@ -220,7 +220,7 @@ main {
   /* The stats line is wrapped in a link, so the link is what has to span the grid. */
   :is(.stats-link, .stats, .building) { grid-column: 1 / -1; }
   .who-head { flex-direction: column; align-items: flex-start; gap: 2px; }
-  .bar { & .links { gap: 16px; } & .links [aria-current] { display: none; } }
+  .bar { & .links { gap: 16px; } & .links [aria-current], & .links [href="/metadata"] { display: none; } }
   .stats-link, .intro > .stats { margin-top: 16px; }
   .building { margin-top: 6px; }
   .intro:not(:has(.stats)) .building { margin-top: 16px; }

@@ -33,6 +33,9 @@ building:
   - name: Vein
     url: https://zack.md/build-log?project=Vein
     swatches: ["#b91c1c", "#18181b", "#f4f4f5"]
+  - name: Curiosity
+    url: https://zack.md/curiosity/
+    swatches: ["#ff4a1c", "#ffd21f", "#4d8dff"]
 # The lines on the homepage timeline, left to right. A repo is public, and its commits are shown too.
 # For any other project, ledger lists the hashed repository names the stats ledger counts its commits under.
 lanes:

@@ -31,7 +31,7 @@ import { USAGE, usageHtml } from "../src/usage.ts";
 const root = new URL("..", import.meta.url).pathname;
 const pub = join(root, "public");
 const NEWEST = 5;
-const RESERVED_DIRS = new Set(["labels", "img", "js", "css", "fonts", "timeline", ".well-known", "skills"]);
+const RESERVED_DIRS = new Set(["labels", "img", "js", "css", "fonts", "timeline", ".well-known", "skills", "curiosity"]);
 
 const rfc3339 = (d) => (!d ? "" : /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T00:00:00Z` : d);
 const n = (x) => x.toLocaleString("en-US");
@@ -783,6 +783,7 @@ writeFileSync(
 
 const sitemapUrls = [
 	{ loc: `${SITE.origin}/`, lastmod: siteUpdated },
+	...(existsSync(join(pub, "curiosity/index.html")) ? [{ loc: `${SITE.origin}/curiosity/` }] : []),
 	...folders.map((f) => ({ loc: `${SITE.origin}/${f.name}/`, lastmod: f.updated || f.date })),
 	...((facets.size || flatTags.length) ? [{ loc: `${SITE.origin}/labels/`, lastmod: latestDate(all.filter((it) => it.tags.length)) }] : []),
 	...[...facets.keys()].map((facet) => ({
