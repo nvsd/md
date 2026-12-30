@@ -35,6 +35,7 @@ import {
   type PrRecord, type StatsDashboard, type StatsSummary,
 } from "./stats";
 import { isTerminalClient, renderTerminalIndex } from "./terminal";
+import { USAGE, usageHtml, usageText } from "./usage";
 import { buildTimeline, type Commit, firstOpen, type Timeline, timelineHtml, windowHtml } from "./timeline";
 
 export { Stats };
@@ -1491,6 +1492,7 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
       `Commits: ${summary.totals.commits.toLocaleString("en-US")}`,
       `Pull requests merged: ${summary.pullRequests.totals.merged.toLocaleString("en-US")}`,
       `Lines: +${summary.totals.additions.toLocaleString("en-US")} / -${summary.totals.deletions.toLocaleString("en-US")}`,
+      `Chats with AI, ${USAGE.since} to ${USAGE.until}: ${usageText}`,
       `Projects: ${summary.totals.projects} · Active weeks: ${summary.totals.activeWeeks}`,
       `Reads: ${humanTotal.toLocaleString("en-US")} human visits · ${agentTotal.toLocaleString("en-US")} agent reads`,
       "",
@@ -1513,6 +1515,8 @@ async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionCon
   const body = `<h1 class="ftitle">metadata/</h1>
 ${pBadge ? `<p class="presence">${pBadge}</p>` : ""}
 <ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li><li><b>${fmt(summary.totals.projects)}</b> projects</li><li><b>${fmt(summary.totals.activeWeeks)}</b> active weeks</li></ul>
+<h2 class="mhead">Chats with AI<span>${USAGE.since} to ${USAGE.until}</span></h2>
+${usageHtml}
 <h2 class="mhead">${weekly.length >= 3 ? `Recent activity<span>last ${weekly.length} weeks</span>` : "Activity by year"}</h2>
 ${chartSvg}
 <h2 class="mhead">Human visits vs. agent reads</h2>

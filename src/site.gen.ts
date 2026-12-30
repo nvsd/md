@@ -2,7 +2,7 @@
 import type { SiteConfig } from "./shared";
 import type { Shot } from "./timeline";
 export const SCRIPT = "/js/site.77c372618f.js";
-export const STYLE = "/css/style.7f6efabca4.css";
+export const STYLE = "/css/style.631b2ab52b.css";
 export const SITE: SiteConfig = {
   "name": "Zack Novosad",
   "host": "zack.md",
