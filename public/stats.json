@@ -1,12 +1,12 @@
 {
-  "updated": "2026-12-31",
-  "cursor": "2026-12-31T20:35:45.448Z",
+  "updated": "2027-01-01",
+  "cursor": "2027-01-01T20:54:31.664Z",
   "totals": {
-    "commits": 67603,
-    "additions": 9896548,
-    "deletions": 5667446,
-    "net": 4229102,
-    "projects": 63,
+    "commits": 67846,
+    "additions": 10046704,
+    "deletions": 5702909,
+    "net": 4343795,
+    "projects": 64,
     "activeWeeks": 58,
     "firstYear": 2020
   },
@@ -31,9 +31,15 @@
     },
     {
       "year": 2026,
-      "commits": 67147,
-      "additions": 9691482,
-      "deletions": 5611630
+      "commits": 67184,
+      "additions": 9722046,
+      "deletions": 5621697
+    },
+    {
+      "year": 2027,
+      "commits": 206,
+      "additions": 119592,
+      "deletions": 25396
     }
   ],
   "languages": [
@@ -51,7 +57,7 @@
     },
     {
       "name": "JavaScript",
-      "projects": 2
+      "projects": 3
     },
     {
       "name": "CSS",
@@ -72,9 +78,9 @@
   ],
   "pullRequests": {
     "totals": {
-      "opened": 9297,
-      "merged": 9297,
-      "open": 9,
+      "opened": 9322,
+      "merged": 9322,
+      "open": 10,
       "reviewed": 13,
       "issues": 555
     },
@@ -98,13 +104,18 @@
         "year": 2026,
         "opened": 9271,
         "merged": 9271
+      },
+      {
+        "year": 2027,
+        "opened": 26,
+        "merged": 25
       }
     ]
   },
   "coverage": {
     "source": "ledger",
-    "prs": 9297,
-    "directCommits": 1814,
+    "prs": 9322,
+    "directCommits": 1950,
     "backfilledAt": "2026-12-29T11:43:22.894Z"
   }
 }
