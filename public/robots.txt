@@ -1,4 +1,3 @@
 User-agent: *
 Allow: /
 Sitemap: https://zack.md/sitemap.xml
-# Agent index: https://zack.md/llms.txt

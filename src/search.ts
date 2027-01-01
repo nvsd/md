@@ -1,4 +1,4 @@
-// Lightweight BM25-style keyword search and 404 path recovery.
+// Lightweight BM25-style keyword search, and finding a file that moved.
 import { normFolder, tokenize } from "./shared";
 
 export type SearchDoc = {
@@ -127,65 +127,14 @@ export function searchDocs(docs: SearchDoc[], query: string, folder?: string): S
 }
 
 const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const stripExt = (name: string) => name.replace(/\.md$/i, "");
-const slugTokens = (path: string) => new Set(tokenize(path).filter((t) => t !== "md"));
 
-function levenshtein(a: string, b: string): number {
-  if (a === b) return 0;
-  if (!a.length) return b.length;
-  if (!b.length) return a.length;
-  const row = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = row[0];
-    row[0] = i;
-    const ca = a.charCodeAt(i - 1);
-    for (let j = 1; j <= b.length; j++) {
-      const cur = row[j];
-      row[j] = Math.min(cur + 1, row[j - 1] + 1, prev + (ca === b.charCodeAt(j - 1) ? 0 : 1));
-      prev = cur;
-    }
-  }
-  return row[b.length];
-}
-
-export function findMovedOrSuggestion(paths: string[], requestedPath: string): { redirect?: string; suggestion?: string } {
-  if (requestedPath.length > 256 || !paths.length) return {};
+// Where a file went, when exactly one file still has the name that was asked for.
+export function findMoved(paths: string[], requestedPath: string): string | undefined {
+  if (requestedPath.length > 256) return undefined;
   let decoded = requestedPath;
   try { decoded = decodeURIComponent(requestedPath); } catch { /* Keep raw path if malformed. */ }
-  const normReq = normFolder(decoded);
-  if (!normReq || normReq.length > 256) return {};
-
-  const normPaths = paths.map((p) => p.replace(/^\/+/, "")).filter(Boolean);
-  const reqLower = normReq.toLowerCase();
-  if (normPaths.some((p) => p.toLowerCase() === reqLower)) return {};
-
-  const reqBase = basename(reqLower);
-  const baseMatches = normPaths.filter((p) => basename(p).toLowerCase() === reqBase);
-  if (baseMatches.length === 1) return { redirect: "/" + baseMatches[0] };
-
-  const reqStem = stripExt(reqBase);
-  const reqTokens = slugTokens(normReq);
-  let bestPath: string | undefined;
-  let bestScore = -1;
-
-  for (const p of normPaths) {
-    const pLower = p.toLowerCase();
-    const pBase = basename(pLower);
-    const pStem = stripExt(pBase);
-    const minDist = Math.min(
-      levenshtein(reqLower, pLower),
-      levenshtein(reqBase, pBase),
-      reqStem.length >= 2 && pStem.length >= 2 ? levenshtein(reqStem, pStem) : Infinity,
-    );
-    const pTokens = slugTokens(p);
-    let shared = 0;
-    for (const t of reqTokens) if (pTokens.has(t)) shared++;
-    const overlap = reqTokens.size + pTokens.size > 0 ? (2 * shared) / (reqTokens.size + pTokens.size) : 0;
-
-    const closeByDist = minDist <= 3 && reqStem.length >= 3;
-    if (!closeByDist && !(overlap >= 0.5 && shared >= 1)) continue;
-    const score = closeByDist ? (4 - minDist) * 10 + overlap : overlap;
-    if (score > bestScore) { bestScore = score; bestPath = p; }
-  }
-  return bestPath ? { suggestion: "/" + bestPath } : {};
+  const wanted = normFolder(decoded).toLowerCase();
+  if (!wanted || paths.some((p) => p.toLowerCase() === wanted)) return undefined;
+  const matches = paths.filter((p) => basename(p).toLowerCase() === basename(wanted));
+  return matches.length === 1 ? `/${matches[0]}` : undefined;
 }

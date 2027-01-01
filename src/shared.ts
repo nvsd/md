@@ -31,14 +31,12 @@ export type SiteConfig = {
 export const CONTENT_SIGNAL = "ai-train=yes, search=yes, ai-input=yes";
 
 // Hovering or pressing a link starts loading the page behind it, so clicks land on a finished page.
-// Never /review (behind a sign-in), /search, /api/*, feeds, or a link with a query, like ?raw.
+// Never /review (behind a sign-in), /api/*, or a link with a query, like ?raw.
 const SPEC_WHERE = {
   and: [
     { href_matches: "/*" },
     { not: { href_matches: "/review*" } },
-    { not: { href_matches: "/search*" } },
     { not: { href_matches: "/api/*" } },
-    { not: { href_matches: "/feed.*" } },
     { not: { href_matches: "/*\\?*" } },
   ],
 };
@@ -73,7 +71,6 @@ export type PageOptions = {
   style?: string;
   mainClass?: string;
   noindex?: boolean;
-  alternateMd?: string;
   extraHead?: string;
 };
 
@@ -145,10 +142,7 @@ const LOGOS: Record<string, string> = {
 export function navBar(crumbs: string, site: SiteConfig, canonical = ""): string {
   // The link to the page you're on is marked, so a phone can drop it and give the breadcrumb room.
   const here = (path: string) => (canonical.replace(/\/$/, "").endsWith(path) ? ` aria-current="page"` : "");
-  const internal = [
-    `<a href="/build-log"${here("/build-log")}>build-log</a>`,
-    ...(site.hasStats ? [`<a href="/metadata"${here("/metadata")}>metadata</a>`] : []),
-  ];
+  const internal = `<a href="/build-log"${here("/build-log")}>build-log</a>`;
   // Known profiles show their own logo, drawn in the text color; anything else stays a word.
   const external = site.links.map((l) => {
     const logo = LOGOS[l.label.toLowerCase()];
@@ -156,21 +150,8 @@ export function navBar(crumbs: string, site: SiteConfig, canonical = ""): string
       ? `<a class="logo" href="${esc(l.url)}" rel="me" title="${esc(l.label)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${logo}"/></svg><span class="visually-hidden">${esc(l.label)}</span></a>`
       : `<a href="${esc(l.url)}" rel="me">${esc(l.label)}</a>`;
   });
-  // Every file and the search live in one dialog on the homepage, so elsewhere this goes there and opens it.
-  const files = `<a class="logo" href="/#files" data-files title="Files and search"><svg class="find" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5 14 14"/></svg><span class="visually-hidden">Files and search</span></a>`;
-  const all = [...internal, files, ...external];
-  const linksHtml = `<span class="links">${all.join("")}</span>`;
+  const linksHtml = `<span class="links">${internal}${external.join("")}</span>`;
   return `<nav class="bar" aria-label="Breadcrumb"><span>${crumbs}</span>${linksHtml}</nav>`;
-}
-
-export function searchForm(opts?: { query?: string; folder?: string; host?: string; close?: boolean }): string {
-  const valueAttr = opts?.query ? ` value="${esc(opts.query)}"` : "";
-  const folderInput = opts?.folder ? `<input type="hidden" name="folder" value="${esc(opts.folder)}">` : "";
-  const host = opts?.host ?? "this site";
-  const hint = opts?.close
-    ? `<button class="search-kbd" type="button" data-close aria-label="Close">esc</button>`
-    : `<kbd class="search-kbd" aria-hidden="true">/</kbd>`;
-  return `<form class="search" action="/search" method="get" role="search" toolname="search_notes" tooldescription="Search notes, agent rules, and skills on ${esc(host)} by keyword and optional folder."><label class="visually-hidden" for="q">Search</label><input id="q" name="q" type="search"${valueAttr} placeholder="Search notes..." autocomplete="off" toolparamdescription="Keywords to search for.">${folderInput}${hint}</form>`;
 }
 
 export function renderPage(opts: PageOptions): string {
@@ -190,8 +171,6 @@ export function renderPage(opts: PageOptions): string {
     `<link rel="canonical" href="${esc(opts.canonical)}">`,
     `<meta name="color-scheme" content="light dark">`,
     `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`,
-    `<link rel="alternate" type="text/markdown" href="${esc(opts.alternateMd ?? "/llms.txt")}">`,
-    `<link rel="alternate" type="application/atom+xml" title="${esc(opts.site.name)}" href="/feed.xml">`,
     `<link rel="stylesheet" href="${esc(opts.style ?? "/style.css")}">`,
   );
   if (!opts.noindex) {
