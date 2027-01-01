@@ -13,8 +13,8 @@ const img = (src: string, width: number, height: number, alt: string, label: str
 /** Several pictures under one label, two to a row. */
 type Gallery = { pictures: Look[]; label: string; about?: string };
 
-/** A silent film, 1920 wide and 1080 tall unless `width` and `height` say otherwise, with a picture to show until it plays. `about` says what it shows, when the label isn't enough. */
-type Film = { src: string; poster: string; width?: number; height?: number; alt: string; label: string; about?: string };
+/** A silent film, or one with `sound` that waits to be pressed, 1920 wide and 1080 tall unless `width` and `height` say otherwise, with a picture to show until it plays. `about` says what it shows, when the label isn't enough. */
+type Film = { src: string; poster: string; width?: number; height?: number; sound?: boolean; alt: string; label: string; about?: string };
 
 const colony = (src: string, label: string, alt: string): Look => img(src, 1440, 1080, alt, label);
 
@@ -84,9 +84,14 @@ export const PROJECTS: ProjectPage[] = [
     name: "Doomed",
     about: "A framework for native Mac apps that update without restarting.",
     now: {
+      src: "/film/doomed-trailer.1d98afe1.mp4", poster: "/img/build-log/doomed-trailer-film.049de5df.webp", sound: true, label: "The Doomed film",
+      about: "A minute long, with sound. It has flashing light. Song: “Death Empress”.",
+      alt: "Dark silhouettes, mirrored hands, and bare trees in black and white, as the Doomed name grows horns, wings, and roots",
+    },
+    also: [{
       src: "/film/doomed.03545d32.mp4", poster: "/img/build-log/doomed-film.3c244059.webp", label: "A person and an agent in one window",
       alt: "A person and an AI agent each move their own pointer, fix an animation, and drag cards at the same time",
-    },
+    }],
   },
   {
     name: "ManyAve",

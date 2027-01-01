@@ -15,7 +15,7 @@ if (w.matchMedia("(prefers-reduced-motion: reduce)").matches) {
   for (const more of d.querySelectorAll<HTMLDetailsElement>("details.looks")) {
     more.addEventListener("toggle", () => {
       // A browser that won't play it leaves the controls to press.
-      for (const film of more.querySelectorAll("video")) film.play().catch(() => {})
+      for (const film of more.querySelectorAll<HTMLVideoElement>("video[muted]")) film.play().catch(() => {})
     }, { once: true })
   }
 }
