@@ -11,6 +11,13 @@ if (w.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     film.autoplay = false
     film.pause()
   }
+} else {
+  for (const more of d.querySelectorAll<HTMLDetailsElement>("details.looks")) {
+    more.addEventListener("toggle", () => {
+      // A browser that won't play it leaves the controls to press.
+      for (const film of more.querySelectorAll("video")) film.play().catch(() => {})
+    }, { once: true })
+  }
 }
 
 // ---------- lazy-loaded features ----------

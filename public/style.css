@@ -227,9 +227,13 @@ main.page { font-size: var(--text-sm); }
 .about { color: var(--mu); line-height: 1.55; text-wrap: pretty; }
 
 .look { margin: 20px 0 24px; }
-.look figcaption { margin-bottom: 8px; line-height: 1.25rem; }
-.look figcaption .about { margin-top: 4px; }
+.look :is(figcaption, .cap) { margin-bottom: 8px; line-height: 1.25rem; }
+.look .about { margin-top: 4px; }
 .look + .look { margin-top: 40px; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; margin-top: 12px; }
+.pair .look { display: flex; flex-direction: column-reverse; margin: 0; }
+.pair figcaption { margin: 6px 0 0; font: var(--text-xs)/1.25rem var(--mono); color: var(--mu); }
+.looks { margin-bottom: 24px; }
 .look :is(a, video) { display: block; border-radius: var(--r-lg); overflow: hidden; outline: 1px solid var(--line); }
 .look :is(img, video) { display: block; width: 100%; height: auto; }
 
