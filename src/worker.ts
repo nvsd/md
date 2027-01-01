@@ -21,7 +21,7 @@ import {
   activityChartsHtml, activityStripHtml, audienceSplitHtml, languageBarsHtml, relativeTime,
   renderStatsTerminal, weeklyToPoints, yearlyToPoints,
 } from "./charts";
-import { PROJECTS, stackOf, tidyName, withCurrentNames } from "./build-log";
+import { PROJECTS, stackOf, tidyName, withCurrentNames, type View } from "./build-log";
 import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
 import { handleMcp } from "./mcp";
 import { findMovedOrSuggestion, searchDocs, type SearchDoc } from "./search";
@@ -1442,13 +1442,17 @@ function byProject(cards: Card[]): ProjectLog[] {
     .map(([name, cs]) => ({ name, about: PROJECTS.find((p) => p.name === name)?.about, cards: cs }));
 }
 
-// How a project, or one part of it, looks: a film or a picture under its label.
-function lookFigure(g: NonNullable<(typeof PROJECTS)[number]["now"]>): string {
-  let view: string, about = "";
+// How a project, or one part of it, looks: a film, a picture, or a set of pictures under its label.
+function lookFigure(g: View, folded = false): string {
+  const about = g.about ? `<p class="about">${esc(g.about)}</p>` : "";
+  if ("pictures" in g) {
+    return `<section class="look"><div class="cap">${esc(g.label)}${about}</div><div class="pair">${g.pictures.map((p) => lookFigure(p)).join("")}</div></section>`;
+  }
+  let view: string;
   if ("poster" in g) {
     // Plays by itself without sound. The script stops it for people who ask for less motion.
-    view = `<video src="${esc(g.src)}" poster="${esc(g.poster)}" width="1920" height="${g.height ?? 1080}" aria-label="${esc(g.alt)}" autoplay muted loop playsinline controls></video>`;
-    if (g.about) about = `<p class="about">${esc(g.about)}</p>`;
+    // One that is folded away loads and plays once it is opened.
+    view = `<video src="${esc(g.src)}" poster="${esc(g.poster)}" width="${g.width ?? 1920}" height="${g.height ?? 1080}" aria-label="${esc(g.alt)}" ${folded ? `preload="none"` : "autoplay"} muted loop playsinline controls></video>`;
   } else {
     const dark = g.dark ? `<source srcset="${esc(g.dark)}" media="(prefers-color-scheme: dark)">` : "";
     view = `<a href="${esc(g.src)}" aria-label="${esc(`Open picture: ${g.alt}`)}"><picture>${dark}<img src="${esc(g.src)}" width="${g.width}" height="${g.height}" alt="${esc(g.alt)}" loading="lazy" decoding="async"></picture></a>`;
@@ -1462,7 +1466,10 @@ function projectSection({ name, about, cards }: ProjectLog, filtered: boolean): 
   const look = PROJECTS.find((p) => p.name === name);
   const url = projectUrl(name);
   const first = shortDate(cards[cards.length - 1].date), last = shortDate(cards[0].date);
-  const picture = [look?.now, look?.feature].map((g) => (g ? lookFigure(g) : "")).join("");
+  const extra = look?.more ?? [];
+  const picture = [look?.now, ...(look?.also ?? [])].map((g) => (g ? lookFigure(g) : "")).join("") + (extra.length
+    ? `<details class="later looks"><summary class="more">show ${extra.length} more<span class="visually-hidden"> films and pictures</span><span class="arr" aria-hidden="true">→</span></summary>${extra.map((g) => lookFigure(g, true)).join("")}</details>`
+    : "");
   const shown = cards.slice(0, SHOWN), rest = cards.slice(SHOWN);
   const more = rest.length
     ? `<details class="later"><summary class="more">show ${rest.length} more<span class="arr" aria-hidden="true">→</span></summary><ol class="log">${rest.map(workEntry).join("")}</ol></details>`
