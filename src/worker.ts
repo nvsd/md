@@ -1,7 +1,5 @@
 // Site Worker. Static files come from public/; this handles:
 //   /mcp            stateless remote MCP server (JSON-RPC 2.0 over HTTP)
-//   /search         zero-JS keyword search (HTML, Markdown, or JSON)
-//   /feed.xml       Atom feed for readers, HTML preview for browsers
 //   /api/timeline   the homepage timeline as JSON, for filtering without a reload
 //   /api/stats/*    live GitHub stats ledger (summary, cursor, ingest, webhook)
 //   /api/admin/*    bearer-authenticated admin endpoints for local MCP
@@ -9,33 +7,27 @@
 //                   Approve and Reject (swipe deck). Behind Cloudflare Access;
 //                   the Worker also verifies the Access token.
 //   /build-log      public page of approved cards (/work redirects here)
-//   *.md            rendered as HTML for browsers; raw for everyone else (or ?raw)
-//   /visit          counts a visit to a note (sent by the page once it's seen)
-//   pages           the homepage, folder and label pages come from public/ with
-//                   their visit counts filled in on the way out (or terminal UI for curl)
+//   *.md            skills and agent rules, always as raw Markdown, linked from no page
+//   /               the homepage from public/ with its live numbers and timeline
+//                   filled in on the way out (or its Markdown index for curl)
 // Approved cards are copied into KV, so the public page never reads the
 // private repository.
 import { DurableObject } from "cloudflare:workers";
 import { parseKeywords, scanCard, scanCardDetailed } from "../aggregator/privacy";
-import {
-  activityChartsHtml, activityStripHtml, audienceSplitHtml, languageBarsHtml, relativeTime,
-  renderStatsTerminal, weeklyToPoints, yearlyToPoints,
-} from "./charts";
 import { PROJECTS, stackOf, tidyName, withCurrentNames } from "./build-log";
-import { renderMarkdown, wantsHtml, wantsMarkdown } from "./markdown";
+import { wantsHtml, wantsMarkdown } from "./markdown";
 import { handleMcp } from "./mcp";
-import { findMovedOrSuggestion, searchDocs, type SearchDoc } from "./search";
+import { findMoved } from "./search";
 import {
-  acceptQuality, CONTENT_SIGNAL, crumbHere, crumbUp, esc, estimateTokens,
-  type ListedFile, type ListedFolder, normFolder, renderPage, searchForm, SEP, splitFrontMatter, tokenize,
+  CONTENT_SIGNAL, crumbHere, crumbUp, esc, estimateTokens, type ListedFolder, renderPage, splitFrontMatter,
 } from "./shared";
 import { SCRIPT, SHOTS, SITE, STYLE } from "./site.gen";
 import {
   Stats, type DirectCommitRecord, type IngestBatch, type PresenceState,
   type PrRecord, type StatsDashboard, type StatsSummary,
 } from "./stats";
-import { isTerminalClient, renderTerminalIndex } from "./terminal";
-import { parseUsage, USAGE, type Usage, usageDates, usageHtml, usageItems, usageText } from "./usage";
+import { isTerminalClient } from "./terminal";
+import { parseUsage, USAGE, type Usage, usageDates, usageItems } from "./usage";
 import { buildTimeline, type Commit, firstOpen, type Timeline, timelineHtml, windowHtml } from "./timeline";
 
 export { Stats };
@@ -80,23 +72,18 @@ type Card = {
   languages?: string[]; highlights?: string[]; source?: CardSource;
 };
 type Decision = "approved" | "rejected";
-type ResultItem = { href: string; title: string; date?: string; path: string; snippetHtml?: string };
 
 const APPROVED_KEY = "approved"; // one JSON array of approved cards, newest first
 
 // ---------- visits ----------
-// One count per file, kept in a single SQLite-backed Durable Object. No
-// cookies, no addresses, no visitor IDs: a path and a number, nothing else.
+// One count per file, kept in a single SQLite-backed Durable Object: what
+// people read while notes had pages of their own, and what agents read now.
 
 export class Visits extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS visits (path TEXT PRIMARY KEY, n INTEGER NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS agent_visits (path TEXT PRIMARY KEY, n INTEGER NOT NULL)");
-  }
-
-  add(path: string): void {
-    this.ctx.storage.sql.exec("INSERT INTO visits (path, n) VALUES (?, 1) ON CONFLICT (path) DO UPDATE SET n = n + 1", path);
   }
 
   addAgent(path: string): void {
@@ -129,7 +116,7 @@ type Exports = {
 const visitsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Visits.getByName("site");
 const statsOf = (ctx: ExecutionContext) => (ctx as ExecutionContext & { exports: Exports }).exports.Stats.getByName("site");
 
-// Isolate-level caches: files.json and rendered markdown are immutable per deploy,
+// Isolate-level caches: files.json is immutable per deploy,
 // and visits/stats/cards use short SWR caches so page loads stay near-instant.
 const VISITS_TTL_MS = 15_000;
 const DASHBOARD_TTL_MS = 20_000;
@@ -144,8 +131,6 @@ let dashboardInflight: Promise<StatsDashboard | undefined> | undefined;
 let publicCardsCache: { at: number; cards: Card[] } | undefined;
 let publicCardsInflight: Promise<Card[]> | undefined;
 let foldersCache: ListedFolder[] | undefined;
-let listedCache: Set<string> | undefined;
-const markdownCache = new Map<string, string>();
 
 async function fetchVisitsFresh(ctx: ExecutionContext): Promise<Record<string, number> | undefined> {
   if (visitsInflight) return visitsInflight;
@@ -240,44 +225,18 @@ async function loadFolders(env: Env, origin: string): Promise<ListedFolder[]> {
   }
 }
 
-// The paths that can be counted: every file the site lists.
-async function listed(env: Env, origin: string): Promise<Set<string>> {
-  if (listedCache) return listedCache;
-  const folders = await loadFolders(env, origin);
-  if (!folders.length) return new Set();
-  listedCache = new Set(folders.flatMap((f) => f.files.map((file) => file.path)));
-  return listedCache;
-}
-
 const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-const MAX_VISIT_BODY = 256;
 
 function safeDecode(s: string): string {
   try { return decodeURIComponent(s); } catch { return s; }
 }
 
-// Browser-only same-origin guard for state-changing POST endpoints (/review/* and /visit).
+// Browser-only same-origin guard for state-changing POST endpoints (/review/*).
 function isSameOrigin(req: Request, url: URL): boolean {
   const site = req.headers.get("sec-fetch-site");
   if (site) return site === "same-origin";
   const origin = req.headers.get("origin");
   return origin !== null && origin === url.origin;
-}
-
-async function countVisit(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
-  if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
-  if (!isSameOrigin(req, url)) return new Response(null, { status: 403 });
-  const declaredLen = Number(req.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declaredLen) && declaredLen > MAX_VISIT_BODY) return new Response(null, { status: 413 });
-  const raw = await req.text();
-  if (raw.length > MAX_VISIT_BODY) return new Response(null, { status: 413 });
-  const path = safeDecode(raw.trim()).replace(/^\/+/, "");
-  if (!(await listed(env, url.origin)).has(path)) return new Response(null, { status: 404 });
-  if (visitsCache) {
-    visitsCache.counts[path] = (visitsCache.counts[path] ?? 0) + 1;
-  }
-  ctx.waitUntil(visitsOf(ctx).add(path));
-  return new Response(null, { status: 204 });
 }
 
 async function visitsApi(req: Request, ctx: ExecutionContext): Promise<Response> {
@@ -313,6 +272,17 @@ async function presenceApi(req: Request, env: Env, ctx: ExecutionContext): Promi
     return Response.json({ ok: true, presence: updated }, { headers: { "cache-control": "no-store" } });
   }
   return new Response(null, { status: 405, headers: { allow: "GET, HEAD, POST" } });
+}
+
+function relativeTime(iso: string | null): string {
+  if (!iso) return "";
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms) || ms < 0) return "just now";
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  return hrs < 24 ? `${hrs}h ago` : `${Math.floor(hrs / 24)}d ago`;
 }
 
 function presenceHtml(p?: PresenceState, short = false): string {
@@ -443,18 +413,15 @@ async function timelineResponse(req: Request, env: Env, ctx: ExecutionContext, u
   return req.method === "HEAD" ? new Response(null, res) : res;
 }
 
-// Static pages carry empty <span data-visits="path"> cells, plus live slots and the timeline on /.
-// Fill them while the page streams out, so numbers arrive with the page and never pop in.
-async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
-  const isHome = url.pathname === "/" || url.pathname === "/index.html";
-  const [res, counts, dash, timeline, usage] = await Promise.all([
+// The homepage is built with empty slots for its live numbers and the timeline.
+// Fill them while the page streams out, so they arrive with the page and never pop in.
+async function homeResponse(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  const [res, dash, timeline, usage] = await Promise.all([
     env.ASSETS.fetch(new Request(url, { method: req.method, headers: { accept: req.headers.get("accept") ?? "*/*" } })),
-    loadVisits(ctx),
-    SITE.hasStats ? loadDashboard(env, ctx, url.origin) : Promise.resolve(undefined),
-    isHome ? loadTimeline(env, ctx, url.origin) : undefined,
+    SITE.hasStats ? loadDashboard(env, ctx, url.origin) : undefined,
+    loadTimeline(env, ctx, url.origin),
     loadUsage(env, ctx),
   ]);
-  if (res.status === 404) return notFoundResponse(req, url, env);
   if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/html")) return res;
   const out = new Response(res.body, res);
   out.headers.delete("etag");
@@ -464,16 +431,9 @@ async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: UR
   out.headers.set("x-frame-options", "DENY");
   out.headers.set("referrer-policy", "strict-origin-when-cross-origin");
   out.headers.set("x-content-type-options", "nosniff");
-  out.headers.set("link", `</llms.txt>; rel="describedby"; type="text/markdown"`);
   out.headers.append("vary", "Accept, User-Agent");
 
   const rw = new HTMLRewriter();
-  if (counts) {
-    const total = (key: string) => key.endsWith("/")
-      ? Object.entries(counts).reduce((sum, [path, n]) => (path.startsWith(key) ? sum + n : sum), 0)
-      : counts[key] ?? 0;
-    rw.on("[data-visits]", { element: (el) => { el.setInnerContent(total(el.getAttribute("data-visits") ?? "").toLocaleString("en-US")); } });
-  }
   const pHtml = presenceHtml(dash?.presence);
   if (pHtml) rw.on("[data-presence]", {
     element: (el) => { el.setInnerContent(el.getAttribute("data-presence") === "short" ? presenceHtml(dash?.presence, true) : pHtml, { html: true }); },
@@ -483,7 +443,7 @@ async function withVisits(req: Request, env: Env, ctx: ExecutionContext, url: UR
     element: (el) => { el.setAttribute("title", `Chats with AI, ${usageDates(usage)}`); el.setInnerContent(usageItems(usage), { html: true }); },
   });
   if (sHtml) rw.on("[data-stats]", { element: (el) => { el.setInnerContent(sHtml, { html: true }); } });
-  if (timeline?.days.length) {
+  if (timeline.days.length) {
     const view = { metric: "commits" as const, lane: null, more: new Set<string>(), open: new Set(firstOpen(timeline)) };
     rw.on("[data-timeline]", { element: (el) => { el.setInnerContent(timelineHtml(timeline, SITE.lanes, view), { html: true }); } });
     const week = windowHtml(timeline.window);
@@ -532,137 +492,28 @@ function redirect(to: string): Response {
 
 // ---------- public routes ----------
 
-// Serve /llms.txt when an agent requests / with Accept: text/markdown.
+// Serve /llms.txt when an agent asks for / as Markdown, or a terminal asks for it at all.
 async function llmsResponse(req: Request, url: URL, env: Env): Promise<Response> {
   const res = await env.ASSETS.fetch(new Request(url.origin + "/llms.txt"));
-  return res.ok ? mdReply(req, await res.text(), { vary: "Accept, User-Agent" }) : res;
-}
-
-// Serve /feed.xml as Atom XML for feed readers, or a clean HTML preview for browsers.
-async function feedResponse(req: Request, url: URL, env: Env): Promise<Response> {
-  const accept = req.headers.get("accept") ?? "";
-  if (wantsHtml(req, url) && acceptQuality(accept, "text/html") > acceptQuality(accept, "application/atom+xml")) {
-    const res = await env.ASSETS.fetch(new Request(url.origin + "/feed.json"));
-    const data = res.ok
-      ? ((await res.json()) as { items?: { url: string; title: string; summary?: string; date_published?: string; date_modified?: string }[] })
-      : { items: [] };
-    const items = data.items ?? [];
-    const list = items.length
-      ? renderResultList(items.map((it) => {
-          const rel = it.url.replace(/^https?:\/\/[^/]+/, "") || "/";
-          return {
-            href: rel,
-            title: it.title,
-            date: (it.date_published ?? it.date_modified ?? "").slice(0, 10),
-            path: rel.replace(/^\/+/, ""),
-            snippetHtml: it.summary ? esc(it.summary) : undefined,
-          };
-        }))
-      : `<p class="search-empty">Nothing in the feed yet.</p>`;
-    const body = `<h1 class="ftitle">feed.xml</h1>
-<p class="lede">Copy <code>${SITE.origin}/feed.xml</code> into your feed reader. Feed readers get Atom XML at this same address.</p>
-${list}`;
-    const page = workerPage("Feed", body, {
-      description: `Atom feed for ${SITE.host}.`,
-      canonical: `${SITE.origin}/feed.xml`,
-      crumbs: `${crumbUp("/", SITE.host)}${crumbHere("feed.xml")}`,
-    });
-    return htmlReply(req, page, { cache: "no-cache", vary: "Accept" });
-  }
-  const res = await env.ASSETS.fetch(new Request(url.origin + "/feed.xml"));
   if (!res.ok) return res;
-  const headers = new Headers(res.headers);
-  headers.set("content-type", "application/atom+xml; charset=utf-8");
-  headers.set("vary", "Accept");
-  headers.set("content-signal", CONTENT_SIGNAL);
-  return new Response(req.method === "HEAD" ? null : res.body, { status: res.status, headers });
+  const contentType = wantsMarkdown(req) ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8";
+  return mdReply(req, await res.text(), { contentType, vary: "Accept, User-Agent" });
 }
 
-// Zero-JS edge search across /search.json: returns JSON, Markdown, or HTML.
-async function searchResponse(req: Request, url: URL, env: Env): Promise<Response> {
-  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
-  const folder = normFolder(url.searchParams.get("folder") ?? "").slice(0, 64);
-  const res = await env.ASSETS.fetch(new Request(url.origin + "/search.json"));
-  const docs = res.ok ? ((await res.json()) as SearchDoc[]) : [];
-  const results = q ? searchDocs(docs, q, folder || undefined) : [];
-
-  const accept = (req.headers.get("accept") ?? "").toLowerCase();
-  if (accept.includes("application/json") && !accept.includes("text/html")) {
-    const body = JSON.stringify({ query: q, folder: folder || undefined, results });
-    return new Response(req.method === "HEAD" ? null : body, {
-      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", vary: "Accept" },
-    });
-  }
-
-  if (wantsMarkdown(req)) {
-    const lines = [q ? `# Search: ${q}${folder ? ` (${folder}/)` : ""}` : "# Search", ""];
-    if (!q) {
-      lines.push("Pass a query with `?q=your+terms` (and optional `&folder=name`).");
-    } else if (!results.length) {
-      lines.push(`No matches for "${q}"${folder ? ` in ${folder}/` : ""}.`);
-    } else {
-      lines.push(`${results.length} ${results.length === 1 ? "result" : "results"}:`, "");
-      for (const hit of results) {
-        const date = hit.updated || hit.date;
-        lines.push(`- [${hit.title}](${SITE.origin}/${hit.path}) (\`${hit.path}\`${date ? `, ${date}` : ""})`);
-        if (hit.snippet) lines.push(`  ${hit.snippet}`);
-      }
-    }
-    return mdReply(req, lines.join("\n") + "\n", { vary: "Accept" });
-  }
-
-  const folderNote = folder
-    ? `<p class="lede">Searching in ${esc(folder)}/. <a href="/search${q ? `?q=${encodeURIComponent(q)}` : ""}">Search everywhere</a></p>`
-    : "";
-  const list = !q
-    ? `<p class="search-empty">Type a few words to search notes, agent rules, and skills.</p>`
-    : !results.length
-      ? `<p class="search-empty">Nothing matched "${esc(q)}"${folder ? ` in ${esc(folder)}/` : ""}. Try shorter or different words.</p>`
-      : renderResultList(results.map((hit) => ({
-          href: `/${hit.path}`,
-          title: hit.title,
-          date: hit.updated || hit.date,
-          path: hit.path,
-          snippetHtml: hit.snippet ? highlightSnippet(hit.snippet, q) : undefined,
-        })));
-  const body = `<h1 class="ftitle">search</h1>\n${folderNote}${searchForm({ query: q, folder, host: SITE.host })}\n${list}`;
-  const page = workerPage(q ? `Search: ${q}` : "Search", body, {
-    noindex: true,
-    canonical: `${SITE.origin}/search`,
-    crumbs: `${crumbUp("/", SITE.host)}${crumbHere("search")}`,
-  });
-  return htmlReply(req, page, { vary: "Accept" });
-}
-
-// Terminal-native index for curl, HTTPie, and Wget on / and /<folder>/.
-async function terminalIndexResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext, folder?: string): Promise<Response | null> {
-  const folders = await loadFolders(env, url.origin);
-  if (folder && !folders.some((f) => f.name === folder)) return null;
-  const counts = (await loadVisits(ctx)) ?? {};
-  const color = !url.searchParams.has("plain") && !req.headers.has("no-color");
-  const text = renderTerminalIndex(folders, counts, { origin: url.origin, folder, color, site: SITE });
-  return new Response(req.method === "HEAD" ? null : text, {
-    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-cache", vary: "Accept, User-Agent", "content-signal": CONTENT_SIGNAL },
-  });
-}
-
-// Smart slug-matching 404: 301 for uniquely moved files, otherwise 404 with a close suggestion.
+// 301 for a file that moved to another folder, otherwise 404.
 async function notFoundResponse(req: Request, url: URL, env: Env): Promise<Response> {
   const folders = await loadFolders(env, url.origin);
   const paths = folders.flatMap((f) => f.files.map((file) => file.path));
-  const match = findMovedOrSuggestion(paths, url.pathname);
-  if (match.redirect) return new Response(null, { status: 301, headers: { location: match.redirect + url.search } });
+  const moved = findMoved(paths, url.pathname);
+  if (moved) return new Response(null, { status: 301, headers: { location: moved + url.search } });
   if (isTerminalClient(req) || !wantsHtml(req, url)) {
-    const text = match.suggestion ? `Not found. Did you mean ${match.suggestion}?\n` : "Not found.\n";
-    return new Response(req.method === "HEAD" ? null : text, {
+    return new Response(req.method === "HEAD" ? null : "Not found.\n", {
       status: 404,
       headers: { "content-type": "text/plain; charset=utf-8", vary: "Accept, User-Agent" },
     });
   }
-  const lede = match.suggestion
-    ? `<p class="lede">Nothing lives at <code>${esc(url.pathname)}</code>. Did you mean <a href="${esc(match.suggestion)}">${esc(match.suggestion)}</a>?</p>`
-    : `<p class="lede">Nothing lives at <code>${esc(url.pathname)}</code>. Try searching below, or head <a href="/">back to the start</a>.</p>`;
-  const page = workerPage("Not found", `<h1 class="ftitle">Not found</h1>\n${lede}\n${searchForm({ host: SITE.host })}`, {
+  const lede = `<p class="lede">Nothing lives at <code>${esc(url.pathname)}</code>. Head <a href="/">back to the start</a>.</p>`;
+  const page = workerPage("Not found", `<h1 class="ftitle">Not found</h1>\n${lede}`, {
     noindex: true,
     canonical: `${SITE.origin}${url.pathname}`,
     crumbs: `${crumbUp("/", SITE.host)}${crumbHere("404")}`,
@@ -708,7 +559,6 @@ export default {
           getWorkCards: () => publicCards(env, ctx),
         });
       }
-      if (path === "/visit") return countVisit(req, env, ctx, url);
       if (path === "/api/visits") return visitsApi(req, ctx);
       if (isRead && path === "/api/timeline") return timelineResponse(req, env, ctx, url);
       if (path === "/api/presence") return presenceApi(req, env, ctx);
@@ -717,11 +567,8 @@ export default {
       if (path === "/api/stats/ingest") return statsIngest(req, env, ctx, url);
       if (path === "/api/stats/webhook") return statsWebhook(req, env, ctx);
       if (path.startsWith("/api/admin/")) return adminApi(path, req, env, ctx, url);
-      // The pages were renamed; old links keep working, query and all.
-      if (path === "/work" || path === "/stats") {
-        return Response.redirect(`${url.origin}${path === "/work" ? "/build-log" : "/metadata"}${url.search}`, 301);
-      }
-      if (isRead && path === "/metadata") return statsResponse(req, url, env, ctx);
+      // The page was renamed; old links keep working, query and all.
+      if (path === "/work") return Response.redirect(`${url.origin}/build-log${url.search}`, 301);
       if (isRead && path.startsWith("/film/")) return filmResponse(req, env);
       if (isRead && path === "/build-log") return workResponse(req, url, env, ctx);
       if (isRead && path === "/agents/bundle.md") return agentsBundleResponse(req, url, env, ctx);
@@ -735,21 +582,15 @@ export default {
         return htmlReply(req, await reviewPage(env, url.searchParams.get("msg")));
       }
       if (isRead) {
-        if (path === "/feed.xml") return feedResponse(req, url, env);
-        if (path === "/search") return searchResponse(req, url, env);
         const skillMatch = path.match(/^\/\.well-known\/(?:agent-skills|skills)\/(.+)$/);
         if (skillMatch && skillMatch[1] !== "index.json") return wellKnownSkill(req, url, env, ctx, skillMatch[1]);
-        if (path === "/" && wantsMarkdown(req)) return llmsResponse(req, url, env);
-        if (isTerminalClient(req)) {
-          const seg = path === "/" ? "" : path.slice(1);
-          if (!seg.includes("/")) {
-            const term = await terminalIndexResponse(req, url, env, ctx, seg || undefined);
-            if (term) return term;
-          }
-        }
+        if (path === "/" || path === "/index.html") return wantsMarkdown(req) || isTerminalClient(req) ? llmsResponse(req, url, env) : homeResponse(req, env, ctx, url);
       }
-      if (path.endsWith(".md")) return markdownPage(req, url, env, ctx);
-      if (isRead) return withVisits(req, env, ctx, url);
+      if (path.endsWith(".md")) return markdownFile(req, url, env, ctx);
+      if (isRead) {
+        const res = await env.ASSETS.fetch(req);
+        return res.status === 404 ? notFoundResponse(req, url, env) : res;
+      }
       return env.ASSETS.fetch(req);
     } catch (err) {
       console.error(err);
@@ -1511,75 +1352,6 @@ function shortDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-async function statsResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const [dash, humanCounts, agentCounts, usage] = await Promise.all([
-    loadDashboard(env, ctx, url.origin),
-    loadVisits(ctx).then((v) => v ?? {}),
-    loadAgentVisits(ctx),
-    loadUsage(env, ctx),
-  ]);
-  if (!dash) return htmlReply(req, layout("metadata", `<h1 class="ftitle">metadata/</h1><p class="lede">Stats haven't been counted yet.</p>`, { heading: false }), { status: 404 });
-
-  const { summary, weekly, presence } = dash;
-  const humanTotal = Object.values(humanCounts).reduce((a, b) => a + b, 0);
-  const agentTotal = Object.values(agentCounts).reduce((a, b) => a + b, 0);
-
-  if (isTerminalClient(req)) {
-    const color = !url.searchParams.has("plain") && !req.headers.has("no-color");
-    const text = renderStatsTerminal(summary, weekly, humanTotal, agentTotal, presence, usage, SITE.host, color);
-    return new Response(req.method === "HEAD" ? null : text, {
-      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=30", vary: "Accept, User-Agent", "content-signal": CONTENT_SIGNAL },
-    });
-  }
-
-  if (wantsMarkdown(req)) {
-    const lines = [
-      `# Stats`,
-      "",
-      `Status: ${presence.online ? "Online now" : `Last shipped ${relativeTime(presence.lastShippedAt) || "recently"}`}`,
-      `Commits: ${summary.totals.commits.toLocaleString("en-US")}`,
-      `Pull requests merged: ${summary.pullRequests.totals.merged.toLocaleString("en-US")}`,
-      `Lines: +${summary.totals.additions.toLocaleString("en-US")} / -${summary.totals.deletions.toLocaleString("en-US")}`,
-      `Chats with AI, ${usageDates(usage)}: ${usageText(usage)}`,
-      `Projects: ${summary.totals.projects} · Active weeks: ${summary.totals.activeWeeks}`,
-      `Reads: ${humanTotal.toLocaleString("en-US")} human visits · ${agentTotal.toLocaleString("en-US")} agent reads`,
-      "",
-      `## By year`,
-      ...summary.years.map((y) => `- ${y.year}: ${y.commits.toLocaleString("en-US")} commits (+${y.additions.toLocaleString("en-US")} / -${y.deletions.toLocaleString("en-US")})`),
-    ];
-    return mdReply(req, lines.join("\n") + "\n", { vary: "Accept, User-Agent" });
-  }
-
-  const prByYear = new Map(summary.pullRequests.years.map((y) => [y.year, y.merged]));
-  const points = weekly.length >= 3 ? weeklyToPoints(weekly) : yearlyToPoints(summary);
-  const chartSvg = activityStripHtml(points) + activityChartsHtml(points);
-
-  const fmt = (v: number) => v.toLocaleString("en-US");
-  const rows = [...summary.years].reverse().map((y) =>
-    `<tr><td>${y.year}</td><td>${fmt(y.commits)}</td><td>${fmt(prByYear.get(y.year) ?? 0)}</td><td class="add">+${fmt(y.additions)}</td><td class="del">−${fmt(y.deletions)}</td></tr>`,
-  ).join("");
-
-  const pBadge = presenceHtml(presence);
-  const body = `<h1 class="ftitle">metadata/</h1>
-${pBadge ? `<p class="presence">${pBadge}</p>` : ""}
-<ul class="stats"><li><b>${fmt(summary.totals.commits)}</b> commits</li><li><b>${fmt(summary.pullRequests.totals.merged)}</b> pull requests merged</li><li class="diff"><span class="add">+${fmt(summary.totals.additions)}</span> <span class="del">−${fmt(summary.totals.deletions)}</span></li><li><b>${fmt(summary.totals.projects)}</b> projects</li><li><b>${fmt(summary.totals.activeWeeks)}</b> active weeks</li></ul>
-<h2 class="mhead">Chats with AI<span>${usageDates(usage)}</span></h2>
-${usageHtml(usage)}
-<h2 class="mhead">${weekly.length >= 3 ? `Recent activity<span>last ${weekly.length} weeks</span>` : "Activity by year"}</h2>
-${chartSvg}
-<h2 class="mhead">Human visits vs. agent reads</h2>
-${audienceSplitHtml(humanTotal, agentTotal)}
-<h2 class="mhead">Languages<span>projects</span></h2>
-${languageBarsHtml(summary.languages)}
-<h2 class="mhead">By year</h2>
-<table class="stats-table"><thead><tr><th>Year</th><th>Commits</th><th><abbr title="Pull requests">PRs</abbr> merged</th><th>Added</th><th>Removed</th></tr></thead><tbody>${rows}</tbody></table>`;
-
-  return htmlReply(req, layout("metadata", body, { heading: false }), {
-    cache: "public, max-age=30, stale-while-revalidate=120",
-    vary: "Accept, User-Agent",
-  });
-}
-
 async function agentsBundleResponse(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
   const folders = await loadFolders(env, url.origin);
   const agents = folders.find((f) => f.name === "agents");
@@ -1601,102 +1373,26 @@ async function agentsBundleResponse(req: Request, url: URL, env: Env, ctx: Execu
 
 // ---------- markdown ----------
 
-async function markdownPage(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const rendered = wantsHtml(req, url);
-  if (rendered) {
-    const cached = markdownCache.get(url.pathname);
-    if (cached) {
-      return htmlReply(req, cached, {
-        cache: "public, max-age=60, stale-while-revalidate=86400",
-        vary: "Accept",
-        headers: { "x-rendered": "markdown", link: `<${url.pathname}?raw>; rel="alternate"; type="text/markdown"` },
-      });
-    }
-  }
-  // For HTML, fetch the file without the browser's If-None-Match / If-Modified-Since:
-  // those validate the raw file, and a 304 would keep a cached plain-text copy on screen.
-  const [res, bl] = await Promise.all([
-    env.ASSETS.fetch(rendered ? new Request(url.origin + url.pathname) : req),
-    rendered ? backlinks(env, url) : Promise.resolve(""),
-  ]);
+// Skills and agent rules are files for agents, not pages, so every client gets the Markdown itself.
+async function markdownFile(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const res = await env.ASSETS.fetch(req);
   if (!res.ok) {
     if (res.status === 404 && (req.method === "GET" || req.method === "HEAD")) return notFoundResponse(req, url, env);
     const out = new Response(res.body, res);
     out.headers.append("vary", "Accept");
     return out;
   }
-  const raw = await res.text();
-  if (!rendered) {
-    if (req.method === "GET" && (wantsMarkdown(req) || isTerminalClient(req))) {
-      recordAgentRead(ctx, url.pathname);
-    }
-    // Clients asking for text/markdown get text/markdown; browsers clicking ?raw get text/plain so it renders inline.
-    return mdReply(req, raw, {
-      status: res.status,
-      base: res.headers,
-      contentType: wantsMarkdown(req) ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
-      vary: "Accept",
-    });
-  }
-  const page = renderMarkdown(raw, url.pathname, SITE.host);
-  const body = `<article class="prose">${page.html}</article>${bl}<p class="raw"><a href="${esc(url.pathname)}?raw">View as markdown</a></p>`;
-  const html = workerPage(page.title, body, {
-    description: page.description,
-    canonical: `${SITE.origin}${url.pathname}`,
-    crumbs: crumb(url.pathname),
-    mainClass: "note",
-    alternateMd: `${url.pathname}?raw`,
-  });
-  if (markdownCache.size < 100) markdownCache.set(url.pathname, html);
-  return htmlReply(req, html, {
-    cache: "public, max-age=60, stale-while-revalidate=86400",
+  if (req.method === "GET" && (wantsMarkdown(req) || isTerminalClient(req))) recordAgentRead(ctx, url.pathname);
+  // Clients asking for text/markdown get that; browsers get text/plain so it shows instead of downloading.
+  return mdReply(req, await res.text(), {
+    status: res.status,
+    base: res.headers,
+    contentType: wantsMarkdown(req) ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
     vary: "Accept",
-    headers: { "x-rendered": "markdown", link: `<${url.pathname}?raw>; rel="alternate"; type="text/markdown"` },
   });
-}
-
-// "Linked from": the other files that link here, as listed in files.json by `bun run index`.
-async function backlinks(env: Env, url: URL): Promise<string> {
-  const path = safeDecode(url.pathname).replace(/^\/+/, "");
-  const file: ListedFile | undefined = (await loadFolders(env, url.origin)).flatMap((f) => f.files).find((f) => f.path === path);
-  const links = file?.backlinks ?? [];
-  if (!links.length) return "";
-  return `<nav class="backlinks" aria-label="Linked from"><h2>Linked from</h2><ul>${
-    links.map((l) => `<li><a href="/${esc(l.path)}">${esc(l.title)}</a></li>`).join("")
-  }</ul></nav>\n`;
-}
-
-// host / folder / file.md, each part a link but the last.
-function crumb(path: string): string {
-  const parts = safeDecode(path).split("/").filter(Boolean);
-  const file = parts.pop() ?? "";
-  // A skill's file sits one folder deeper, and that folder has no page of its own.
-  const [folder, ...rest] = parts;
-  return `${crumbUp("/", SITE.host)}${folder ? crumbUp(`/${folder}/`, folder) : ""}${
-    rest.map((p) => `${esc(p)}${SEP}`).join("")
-  }${crumbHere(file)}`;
 }
 
 // ---------- html ----------
-
-function renderResultList(items: ResultItem[]): string {
-  return `<ul class="results">${items.map((it) =>
-    `<li><a class="result" href="${esc(it.href)}"><div class="result-head"><span class="result-title">${esc(it.title)}</span>${
-      it.date ? `<span class="result-meta">${esc(it.date)}</span>` : ""
-    }</div><span class="result-path">${esc(it.path)}</span>${
-      it.snippetHtml ? `<p class="result-snippet">${it.snippetHtml}</p>` : ""
-    }</a></li>`,
-  ).join("")}</ul>`;
-}
-
-function highlightSnippet(snippet: string, query: string): string {
-  const terms = [...new Set(tokenize(query.slice(0, 200)).filter((t) => t.length >= 2))]
-    .slice(0, 16)
-    .sort((a, b) => b.length - a.length);
-  if (!terms.length) return esc(snippet);
-  const re = new RegExp(`(${terms.join("|")})`, "gi");
-  return snippet.split(re).map((part, i) => (i % 2 === 1 ? `<mark>${esc(part)}</mark>` : esc(part))).join("");
-}
 
 function formatDuration(sec: number): string {
   if (sec < 60) return `${sec}s`;
@@ -1768,12 +1464,12 @@ function cardBody(c: Card, showBacking = false): string {
 function workerPage(
   title: string,
   body: string,
-  opts: { description?: string; canonical: string; crumbs: string; mainClass?: string; noindex?: boolean; alternateMd?: string },
+  opts: { description?: string; canonical: string; crumbs: string; mainClass?: string; noindex?: boolean },
 ): string {
   return renderPage({ ...opts, site: SITE, title: `${title} · ${SITE.name}`, body, script: SCRIPT, style: STYLE });
 }
 
-// /build-log and /metadata share the homepage's width and its small mono headings. /review keeps the narrow column.
+// /build-log shares the homepage's width and its small mono headings. /review keeps the narrow column.
 function layout(title: string, body: string, opts: { noindex?: boolean; heading?: boolean } = {}): string {
   const slug = title.toLowerCase();
   const wide = opts.heading === false;
