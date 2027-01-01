@@ -3,8 +3,8 @@ import type { Picture } from "./timeline";
 
 /** How a project looks. `label` says what it is, in a few words. */
 type Look = Picture & { label: string };
-/** Only what is listed here appears on /build-log. `now` is the newest look, as a picture or a film of that project alone. `feature` is a film of one part of it, shown under that. */
-type ProjectPage = { name: string; about: string; now?: Look | Film; feature?: Film };
+/** Only what is listed here appears on /build-log. `now` is the newest look, as a picture or a film of that project alone. `feature` is a second one, such as a film of one part of it, shown under that. */
+type ProjectPage = { name: string; about: string; now?: Look | Film; feature?: Look | Film };
 
 const img = (src: string, width: number, height: number, alt: string, label: string, dark?: string): Look =>
   ({ src: `/img/${src}`, ...(dark ? { dark: `/img/${dark}` } : {}), width, height, alt, label });
@@ -55,6 +55,12 @@ export const PROJECTS: ProjectPage[] = [
     name: "Curiosity",
     about: "Turns a book or topic into narrated lessons. Inspired by my experience with effect.institute and the impact it’s had on my ability to learn.",
     now: img("build-log/institute-player.6d99fa32.webp", 1280, 875, "A lesson with an animated diagram and a caption under it", "The lesson player"),
+  },
+  {
+    name: "Munacra",
+    about: "A game about waking up in a crashed, overgrown ship and getting it running again.",
+    now: img("build-log/munacra-ship.e87104c8.webp", 1280, 820, "A dark, rusted ship with its front walls cut away, a vine-covered reactor, and a glowing blue stasis pod, in the rain", "The ship as you find it"),
+    feature: img("build-log/munacra-underway.7631b4d6.webp", 1280, 820, "The same ship with its reactor lit orange, its lamps on, and someone standing at the controls", "With the reactor running"),
   },
   {
     name: "Open Games",
