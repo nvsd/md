@@ -1292,8 +1292,8 @@ function lookFigure(g: View, folded = false): string {
   let view: string;
   if ("poster" in g) {
     // Plays by itself without sound. The script stops it for people who ask for less motion.
-    // One that is folded away loads and plays once it is opened.
-    view = `<video src="${esc(g.src)}" poster="${esc(g.poster)}" width="${g.width ?? 1920}" height="${g.height ?? 1080}" aria-label="${esc(g.alt)}" ${folded ? `preload="none"` : "autoplay"} muted loop playsinline controls></video>`;
+    // One with sound waits to be pressed. One that is folded away loads and plays once it is opened.
+    view = `<video src="${esc(g.src)}" poster="${esc(g.poster)}" width="${g.width ?? 1920}" height="${g.height ?? 1080}" aria-label="${esc(g.alt)}" ${g.sound ? `preload="metadata"` : `${folded ? `preload="none"` : "autoplay"} muted loop`} playsinline controls></video>`;
   } else {
     const dark = g.dark ? `<source srcset="${esc(g.dark)}" media="(prefers-color-scheme: dark)">` : "";
     view = `<a href="${esc(g.src)}" aria-label="${esc(`Open picture: ${g.alt}`)}"><picture>${dark}<img src="${esc(g.src)}" width="${g.width}" height="${g.height}" alt="${esc(g.alt)}" loading="lazy" decoding="async"></picture></a>`;
